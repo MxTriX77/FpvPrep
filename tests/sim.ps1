@@ -107,7 +107,7 @@ $o = Line $C.fix_ctl
 Check 'one drone''s own values are written on top of the type''s' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '100' -and (Val 'roll_srate') -eq '25')
 [IO.File]::Delete((Join-Path $data 'presets\drones\5150aaaa.txt'))
 $script:fc.rates.thr_mid = '50'; $script:fc.rates.thr_expo = '25'
-Check 'the standard set switches battery sag compensation on' ((Get-Content (Join-Path $repo 'presets\_default.txt') -Raw) -match '(?m)^set vbat_sag_compensation = 100\s*$')
+Check 'the standard set switches battery sag compensation off' ((Get-Content (Join-Path $repo 'presets\_default.txt') -Raw) -match '(?m)^set vbat_sag_compensation = 0\s*$')
 Check 'the standard set shipped with the tool leaves the throttle curve alone' (-not ((Get-Content (Join-Path $repo 'presets\_default.txt') -Raw) -match '(?m)^set (thr_|throttle)'))
 
 # ---------------------------------------------------------------- axis tuning

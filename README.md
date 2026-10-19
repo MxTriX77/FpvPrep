@@ -56,6 +56,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.2.1 | The banner says what its link line means |
 | 2.3 | rm NAME instead of rm -p NAME |
 | 2.4 | Fixed columns and cosmetics: help fits the window; -p NAME can follow the tuning words (yaw more -p NAME) |
+| 2.4.1 | Battery sag compensation switched OFF in the standard set (`set controls` writes 0): it proved highly unstable in combat conditions. The firmware does not account for an added battery or extra weight: on a fresh pack it holds back top power, up to about half of it when the low-battery warning voltage is set low, and a loaded drone may not lift off even at 95 % throttle |
 ## What the health check reads
 
 Sensors present, accelerometer calibrated, processor load, sensor bus errors, battery cells and volts per cell, radio link, each ESC answering (motors at rest), and the reasons Betaflight would refuse to arm. Everything healthy is packed into two lines; each problem gets one line.

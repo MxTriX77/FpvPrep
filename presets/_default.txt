@@ -55,6 +55,7 @@ set rc_smoothing_auto_factor = 80
 set feedforward_transition = 40
 set feedforward_jitter_factor = 12
 set feedforward_boost = 0
-# Battery sag compensation: the same stick gives the same push from a full pack to an empty one.
-# It holds a little power back while the pack is full. Added at the user's request, 2026-10-16.
-set vbat_sag_compensation = 100
+
+# Battery sag compensation OFF: with it on, the firmware holds back up to about half of full
+# power on a fresh pack (more the lower the low-battery warning is), and a loaded drone would not lift off.
+set vbat_sag_compensation = 0
