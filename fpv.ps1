@@ -1,5 +1,6 @@
 # FPV PREP console engine. Started by FPV.cmd.
 #   bind "NAME"                 find the drone on USB and show what it is. Writes nothing.
+#   bind "NAME" -n              the same, and first saves a new profile from the standard set
 #   status                      full check: health and rates. Writes nothing.
 #   motors [-N]                 motor check, N seconds
 #   set controls / set sound    write the type's saved stick settings / switch beeps off
@@ -45,7 +46,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.4.1'
+$VERSION = '2.5'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -565,15 +566,21 @@ function Acquire {
 # Find the drone on USB and show what it is. Nothing more: the check is "status", and nothing
 # is written to the drone.
 # bind only reads: it shows the drone and records how it arrived. It never writes to it.
-function Do-Bind([string]$rest) {
+# With -n it first saves a new profile under the name, a copy of the standard set.
+function Do-Bind([string]$rest, [switch]$New) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $r = Parse-Target $rest
     if ($r.name -match $script:STR['rx_radio_name']) { Do-Radio; return }
-    $name = $r.name; if (-not $name) { $name = Last-Name }
-    if (-not $name) { Fail (T 'f_which'); return }
+    $name = $r.name; if (-not $name -and -not $New) { $name = Last-Name }
+    if (-not $name -or ($New -and $name -match '^-')) { Fail (T 'f_which'); return }
     $NAME = $name.ToUpper()
 
     Rule (T 'r_bind' $NAME)
+    if ($New) {
+        if (Test-Path (Join-Path $presets "$NAME.txt")) { Fail (T 'f_haveprofile' $NAME); return }
+        Save-Preset $NAME ([ordered]@{})
+        Ok (T 'ok_newprofile' $NAME)
+    }
     if (-not (Acquire)) { return }
     Step (T 's_read')
     $d = Read-Drone
@@ -1645,7 +1652,9 @@ function Dispatch([string]$line) {
         if (-not $low) { return }
         if ($low -match $script:STR['rx_bind']) {
             $rest = $line.Trim().Substring($Matches[0].Length)
-            if ($rest -match ('(?i)^\s*-' + (Opt 'ls') + '\s*$')) { Do-BindList } else { Do-Bind $rest }
+            if ($rest -match ('(?i)^\s*-' + (Opt 'ls') + '\s*$')) { Do-BindList }
+            elseif (($nm = [regex]::Match($rest, '(?i)(^|\s)-' + (Opt 'n') + '(?=\s|$)')).Success) { Do-Bind $rest.Remove($nm.Index, $nm.Length) -New }
+            else { Do-Bind $rest }
         }
         elseif ($low -match $script:STR['rx_fix']) {
             $rest = $line.Trim().Substring($Matches[0].Length)

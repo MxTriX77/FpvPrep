@@ -11,6 +11,7 @@ Double-click `FPV.cmd`. Keep Betaflight Configurator closed or disconnected: onl
 | Command | What it does |
 |---|---|
 | `bind "NAME"` | Finds the drone on USB and shows what it is: id, name, firmware, whether it was bound before. It saves a copy of the drone as it arrived and writes nothing to it. NAME is whatever you call that kind of quad; no name = same as last time. |
+| `bind -n NAME` | Creates a new profile called NAME, a copy of the standard set, then binds. Refuses if that name already has a profile. |
 | `bind -ls` | Choose the quad name from the saved profiles, right on the command line: up/down, typing narrows the list, Enter binds, Esc leaves. |
 | `status` | The drone's current rates, a health check, and a green / yellow / red verdict. Writes nothing. |
 | `motors`, `motors -N` | All motors together at idle speed (4 on a quad, 8 on an over/under octo, whose two layers are compared each on its own), for about 1 second or N seconds (up to 10). It runs the same with props on or off. With props on, keep hands and the USB cable clear: if the cable comes out mid-run the stop command cannot reach the drone, and only the battery plug stops the motors. |
@@ -57,6 +58,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.3 | rm NAME instead of rm -p NAME |
 | 2.4 | Fixed columns and cosmetics: help fits the window; -p NAME can follow the tuning words (yaw more -p NAME) |
 | 2.4.1 | Battery sag compensation switched OFF in the standard set (`set controls` writes 0): it proved highly unstable in combat conditions. The firmware does not account for an added battery or extra weight: on a fresh pack it holds back top power, up to about half of it when the low-battery warning voltage is set low, and a loaded drone may not lift off even at 95 % throttle |
+| 2.5 | bind -n NAME creates a new profile from the standard set |
 ## What the health check reads
 
 Sensors present, accelerometer calibrated, processor load, sensor bus errors, battery cells and volts per cell, radio link, each ESC answering (motors at rest), and the reasons Betaflight would refuse to arm. Everything healthy is packed into two lines; each problem gets one line.

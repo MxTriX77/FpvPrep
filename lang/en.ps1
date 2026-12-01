@@ -79,6 +79,8 @@
     ls_keys = 'up/down choose   type to narrow   Enter bind   Esc cancel'
     n_noprofiles = 'no saved profiles yet'
     s_read = 'reading config'
+    f_haveprofile = '{0} already has a profile, nothing changed. to bind:  bind "{0}"'
+    ok_newprofile = 'new profile {0}, from the standard set'
     f_which = 'which quad? type:  bind "NAME"'
     preset_std = 'standard for heavy 10/13 inch quads'
     n_skipped = "did not understand: '{0}'"
@@ -265,7 +267,7 @@
     # ---- help: two items = command and what it does, one item = a note, none = blank line
     r_help = 'COMMANDS'
     help = @(
-        @('bind [ NAME | -ls ]', 'find the drone on USB; -ls: choose from saved profiles'),
+        @('bind [ NAME | -n NAME | -ls ]', 'find the drone on USB; -n: create a new profile from the standard set; -ls: choose from saved profiles'),
         @('status [ -p NAME ] [ -diff ]', 'check the drone; -diff: what changed; -p: a saved profile, no drone'),
         @('motors [ -N ]', 'motor run for N seconds, 1 if not given'),
         @(),
@@ -292,6 +294,6 @@
         fix_ctl = 'set controls'; fix_snd = 'set sound off'; snd_on = 'set sound on'; old_fix = 'fix controls'; set_name = 'set name'; sticks_on = 'set sticks on'; sticks_off = 'set sticks off'; sticks = 'set sticks'
         yaw_more = 'yaw more'; roll_more = 'roll more'; roll_less = 'roll less'; pr_less = 'pitch roll less'
         motors = 'motors'; motors_full = 'motors -3'
-        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set controls -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
+        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set controls -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
     }
 }

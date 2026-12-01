@@ -519,6 +519,19 @@ Check 'the older rm -p NAME still works' ($s0 -and -not (Test-Path (Join-Path $d
 $o = Line "$($C.rem) NOSUCH" @('y')
 Check 'a name with no profile is said so' ($o.Contains((T 'f_nopreset' 'NOSUCH')))
 
+# ---------------------------------------------------------------- bind -n NAME: a new profile from the standard set
+$s0 = $script:saves; $o = Line "$($C.bind_new) fresh"
+$std = @(Get-Content (Join-Path $data 'presets\_default.txt') | Where-Object { $_ -match '^set ' }); $got = @(Get-Content (Join-Path $data 'presets\FRESH.txt') | Where-Object { $_ -match '^set ' })
+Check 'bind -n NAME saves the standard set under the name' ($std.Count -and ($std -join ';') -eq ($got -join ';') -and $o.Contains((T 'ok_newprofile' 'FRESH')))
+Check 'and binds the drone under it, writing nothing to it' ($o.Contains(((T 'b_bound') -f "FRESH $($script:cur.id)", '').Substring(0, 12)) -and $script:cur.name -eq 'FRESH' -and $script:saves -eq $s0)
+Add-Content (Join-Path $data 'presets\FRESH.txt') 'set thr_mid = 99'; $script:cur = $null
+$o = Line "$($C.bind_new) FRESH"
+Check 'a name that has a profile is refused and left as it is' ($o.Contains((T 'f_haveprofile' 'FRESH')) -and (Preset 'FRESH') -match 'thr_mid = 99' -and -not $script:cur)
+$o = Line "$($C.bind) FRESH2 -N"
+Check 'the option may follow the name, in either case' ((Test-Path (Join-Path $data 'presets\FRESH2.txt')) -and $script:cur.name -eq 'FRESH2')
+$n0 = @(Get-ChildItem (Join-Path $data 'presets')).Count; $o = Line $C.bind_new; $o2 = Line "$($C.bind_new) -ls"
+Check 'with no name it asks which, and creates nothing' ((Has $o 'f_which') -and (Has $o2 'f_which') -and @(Get-ChildItem (Join-Path $data 'presets')).Count -eq $n0)
+
 # ---------------------------------------------------------------- the safety limit
 # everything the console ever sent must pass bf.ps1's own guard
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'bf.ps1'), [ref]$null, [ref]$null)
