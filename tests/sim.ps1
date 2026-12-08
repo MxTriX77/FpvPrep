@@ -532,6 +532,42 @@ Check 'the option may follow the name, in either case' ((Test-Path (Join-Path $d
 $n0 = @(Get-ChildItem (Join-Path $data 'presets')).Count; $o = Line $C.bind_new; $o2 = Line "$($C.bind_new) -ls"
 Check 'with no name it asks which, and creates nothing' ((Has $o 'f_which') -and (Has $o2 'f_which') -and @(Get-ChildItem (Join-Path $data 'presets')).Count -eq $n0)
 
+# ---------------------------------------------------------------- set liftoff N: throttle softer / stiffer around the type's own lift-off
+Thr-Band 'NOSUCH'
+Check 'a type with no lift-off number keeps the built-in band' ($thrLift -eq 500 -and $thrCruise -eq 850 -and (Thr-Softest 100) -eq $widest)
+Set-Content (Join-Path $data 'presets\LOW.txt') -Encoding utf8 -Value @('# a low-hover type', 'set roll_srate = 25', 'set thr_mid = 12', 'set thr_expo = 82')
+$n0 = $script:sent.Count; $script:cur = $null
+$o = Line "$($C.liftoff) 35 $popt LOW"
+Check 'set liftoff N -p NAME turns the stick number into power on the profile''s curve, no drone' ((Preset 'LOW') -match '# liftoff: 17' -and $o.Contains((T 'v_power' 17)) -and $script:sent.Count -eq $n0 -and -not (Has $o 'f_nobind'))
+$o = Line $C.liftoff; $o2 = Line "$($C.liftoff) 0 $popt LOW"
+Check 'with no number, or a wrong one, it says how and saves nothing' ((Has $o 'n_liftwhat') -and (Has $o2 'n_liftwhat') -and (Preset 'LOW') -match '# liftoff: 17')
+$script:fc = New-FC 'cccc77770000222233334444' 'LOW20'
+$script:fc.rates.thr_mid = '12'; $script:fc.rates.thr_expo = '82'
+$o = Line "$($C.bind) LOW"; $n0 = $script:sent.Count
+$o = Line "$($C.liftoff) 45"
+Check 'with a bound drone the profile''s curve is used and the old number is shown' ((Preset 'LOW') -match '# liftoff: 22' -and -not ((Preset 'LOW') -match '# liftoff: 17') -and $o.Contains("$(T 'v_power' 17) -> $(T 'v_power' 22)") -and $script:sent.Count -eq $n0)
+Thr-Band 'LOW'
+Check 'the band follows the lift-off: 1.7 x, at most 70 % of the way to full' ($thrLift -eq 220 -and $thrCruise -eq 374)
+Thr-Band 'NOSUCH'
+$o = Line $C.thr_softer
+Check 'throttle softer then widens the stick travel around that lift-off' ((Val 'thr_expo') -eq '72' -and $o.Contains('12 / 82 -> 12 / 72') -and (Preset 'LOW') -match 'set thr_expo = 72')
+$o = Line $C.thr_sharper
+Check 'stiffer undoes it' ((Val 'thr_expo') -eq '82' -and (Preset 'LOW') -match 'set thr_expo = 82')
+$n0 = $script:sent.Count; $o = Line "$($C.thr_softer) $popt LOW"
+Check 'the offline -p path uses the lift-off too' ((Preset 'LOW') -match 'set thr_expo = 72' -and $o.Contains('12 / 82 -> 12 / 72') -and $script:sent.Count -eq $n0)
+$o = Line (Again $C.thr_softer 3)
+$own = Thr-Softest 12; Thr-Band 'NOSUCH'; $builtin = Thr-Softest 12
+Check 'and it stops at the widest point for that lift-off, not the built-in one' ((Val 'thr_expo') -eq '60' -and $o.Contains('12 / 82 -> 12 / 60') -and $own -eq 60 -and $builtin -eq 1)
+$o = Line "$($C.prof) LOW"
+Check 'status -p shows the lift-off power' ($o.Contains((T 'kv_liftoff')) -and $o.Contains((T 'v_power' 22)))
+Set-Content (Join-Path $data 'presets\NOC.txt') -Encoding utf8 -Value @('# no throttle curve', 'set roll_srate = 25')
+$o = Line "$($C.liftoff) 30 $popt NOC"
+Check 'offline, a profile with no curve is refused' ((Has $o 'f_pnothr') -and -not ((Preset 'NOC') -match 'liftoff'))
+$script:fc = New-FC 'dddd77770000222233334444' 'NOC20'
+$script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '100'
+$o = Line "$($C.bind) NOC"; $o = Line "$($C.liftoff) 30"
+Check 'with a bound drone and no curve in the profile, the drone''s own curve is read' ((Preset 'NOC') -match '# liftoff: 66')
+
 # ---------------------------------------------------------------- the safety limit
 # everything the console ever sent must pass bf.ps1's own guard
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'bf.ps1'), [ref]$null, [ref]$null)

@@ -5,6 +5,7 @@
 #   motors [-N]                 motor check, N seconds
 #   set controls / set sound    write the type's saved stick settings / switch beeps off
 #   set name X                  change the name the drone shows on its OSD
+#   set liftoff N [-p NAME]     the OSD throttle at lift-off; throttle softer / stiffer then work around it
 #   set sticks on|off           show or hide the stick pictures on the OSD
 #   yaw more, pitch roll less   adjust the bound drone; the change is remembered for the type
 # All text and command words come from lang\<Lang>.ps1; this file holds only the logic.
@@ -46,7 +47,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.5'
+$VERSION = '2.6'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -1012,6 +1013,15 @@ function Do-Edit([string[]]$only = @()) {
 # The starting point is the profile's curve when it names one, otherwise the drone's own.
 # The standard set still holds no throttle curve: a type gets one only through this command.
 $thrLift = 500; $thrCruise = 850   # of 1000: where a loaded 10-13 inch quad lifts off, and cruises
+# A type whose lift-off power is known (set liftoff) is measured around its own number instead:
+# cruise 1.7 x lift-off, but never more than 70 % of the way from lift-off to full power. At 50 %
+# lift-off that is the built-in 500 / 850, so the two agree where they meet. Without the number a
+# type keeps the built-in band.
+function Thr-Band([string]$name) {
+    $script:thrLift = 500; $script:thrCruise = 850
+    $p = 0; if ($name) { $p = [int](Mark-Saved $name 'liftoff') }
+    if ($p -gt 0) { $script:thrLift = 10 * $p; $script:thrCruise = [int][Math]::Round([Math]::Min(17 * $p, 10 * $p + 0.7 * (1000 - 10 * $p))) }
+}
 # The firmware's throttle table (same integer maths): power 0..1000 at stick 0, 10, .. 100 %
 function Thr-Table([int]$mid, [int]$expo) {
     $tbl = @()
@@ -1032,6 +1042,11 @@ function Thr-Stick($tbl, [double]$power) {
         }
     }
     return 100.0
+}
+# Power, 0..1000, at a stick position in %: the firmware goes in straight lines between the points
+function Thr-Power($tbl, [double]$stick) {
+    $i = [Math]::Min(9, [Math]::Floor($stick / 10))
+    return $tbl[$i] + ($tbl[$i + 1] - $tbl[$i]) * ($stick - 10 * $i) / 10
 }
 # Stick travel between lift-off and cruise power: the wider, the softer
 function Thr-Travel([int]$mid, [int]$expo) {
@@ -1122,6 +1137,7 @@ function Do-Throttle([int]$dir, [int]$times) {
         # an old version's own curve is not this drone's: start from what its other rate profiles hold
         $mid, $expo = $d.otherThr[0] -split '/' | ForEach-Object { [int]$_ }
     }
+    Thr-Band $name
     $new = Thr-Next $mid $expo $dir $times
 
     if ($new -eq $expo) { Note (T 'n_limit' (T 'kv_thr')); return }
@@ -1141,6 +1157,47 @@ function Do-Throttle([int]$dir, [int]$times) {
     Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
 }
 
+# set liftoff N [-p NAME]: after a flight the pilot gives the OSD throttle number at lift-off. That
+# number is stick position; the tool turns it into motor power on the curve the type flew with
+# (the profile's, else the bound drone's own) and keeps the power in the profile as
+# "# liftoff: P". Power is what the drone and its cargo need, so it stays true when the curve
+# changes; throttle softer / stiffer then measure around it (Thr-Band). Writes nothing to a drone.
+function Do-Liftoff([string]$rest, [string]$name) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $name -and ($pm = [regex]::Match($rest, '(?i)(^|\s)-' + (Opt 'p') + '\s+("([^"]+)"|(\S+))')).Success) { $name = "$($pm.Groups[3].Value)$($pm.Groups[4].Value)"; $rest = $rest.Remove($pm.Index, $pm.Length) }
+    if ($rest.Trim() -notmatch '^(\d{1,3})\s*%?$' -or [int]$Matches[1] -lt 1 -or [int]$Matches[1] -gt 100) { Note (T 'n_liftwhat'); return }
+    $at = [int]$Matches[1]
+    $who = ''
+    if (-not $name) { if (-not (Need-Bind)) { return }; $name = $script:cur.name; $who = " $($script:cur.id)" }
+    $NAME = $name.ToUpper()
+    Rule (T 'r_liftoff' $at)
+    $file = Join-Path $presets "$name.txt"
+    $own = [ordered]@{}; if (Test-Path $file) { $own = Read-Settings $file } elseif (-not $who) { Fail (T 'f_nopreset' $NAME); return }
+    if ($null -ne $own['thr_mid'] -and $null -ne $own['thr_expo']) { $mid = [int]$own['thr_mid']; $expo = [int]$own['thr_expo'] }
+    elseif (-not $who) { Fail (T 'f_pnothr'); return }
+    else {
+        # the profile names no curve: the bound drone's own is the one it flew with
+        if (-not (Acquire)) { return }
+        Step (T 's_readthr')
+        $d = Read-Drone
+        if (-not $d.id) { Fail (T 'f_noread'); return }
+        if (-not (Name-For $d.id)) { return }
+        if ($null -eq $d.vals['thr_mid'] -or $null -eq $d.vals['thr_expo']) { Fail (T 'f_nothr'); return }
+        $mid = [int]$d.vals['thr_mid']; $expo = [int]$d.vals['thr_expo']
+    }
+    $p = [int][Math]::Round((Thr-Power (Thr-Table $mid $expo) $at) / 10)
+    if ($p -lt 1) { $p = 1 }
+    Kv (T 'kv_drone') "$NAME$who"
+    Kv (T 'kv_thr') "$mid / $expo"
+    $old = Mark-Saved $name 'liftoff'
+    $was = ''; if ($old) { $was = "$(T 'v_power' $old) -> " }
+    Kv (T 'kv_liftoff') "$at % $(T 'v_stick') = $was$(T 'v_power' $p)"
+    Set-Mark-Saved $name 'liftoff' $p
+    Ok (T 'ok_remembered' $NAME)
+    Write-Host ''
+    Bar (T 'b_liftoff' $NAME $p (Took $clock)) 'Green'
+}
+
 # set -p NAME <tuning words>: the same tuning words, applied to a saved profile with no drone and
 # no USB (user, 2026-10-15: "making changes offline right in the profile"). Rates and the
 # throttle curve step from the values in the file; pid moves the profile's level. Every drone of
@@ -1150,6 +1207,7 @@ function Do-ProfileTune([string]$name, [string]$what) {
     $NAME = $name.ToUpper()
     $file = Join-Path $presets "$name.txt"
     $low = $what.ToLower().Trim()
+    if ($low -match $script:STR['rx_liftoff']) { Do-Liftoff $low.Substring($Matches[0].Length) $name; return }
     if (-not (Test-Path $file)) { Rule (T 'r_ptune' $NAME $what.ToUpper()); Fail (T 'f_nopreset' $NAME); return }
     $own = Read-Settings $file
     $plan = [ordered]@{}
@@ -1173,6 +1231,7 @@ function Do-ProfileTune([string]$name, [string]$what) {
         # with no drone there is no builder's curve to start from: the profile must already have one
         if ($null -eq $own['thr_mid'] -or $null -eq $own['thr_expo']) { Fail (T 'f_pnothr'); return }
         $mid = [int]$own['thr_mid']; $expo = [int]$own['thr_expo']
+        Thr-Band $name
         $new = Thr-Next $mid $expo $dir $times
         if ($new -eq $expo) { Note (T 'n_limit' (T 'kv_thr')); return }
         Kv (T 'kv_thr') "$mid / $expo -> $mid / $new"
@@ -1526,7 +1585,7 @@ function Do-Profile([string]$name, [bool]$diff) {
     }
     # the choices kept as lines of their own: PID level, sticks, horizon, sound
     $level = Stiff-Level $name
-    foreach ($m in @(@((T 'kv_level'), $(if ($level -ne 0) { Signed $level } else { '' })), @((T 'kv_sticks'), (Mark-Saved $name 'sticks')), @((T 'kv_horizon'), (Mark-Saved $name 'horizon')), @((T 'done_snd'), (Mark-Saved $name 'sound')))) {
+    foreach ($m in @(@((T 'kv_level'), $(if ($level -ne 0) { Signed $level } else { '' })), @((T 'kv_sticks'), (Mark-Saved $name 'sticks')), @((T 'kv_horizon'), (Mark-Saved $name 'horizon')), @((T 'done_snd'), (Mark-Saved $name 'sound')), @((T 'kv_liftoff'), $(if (Mark-Saved $name 'liftoff') { (T 'v_power' (Mark-Saved $name 'liftoff')) } else { '' })))) {
         if (-not $m[1]) { continue }
         $val = $m[1]; if ($val -eq 'on') { $val = (T 'w_on').ToLower() } elseif ($val -eq 'off') { $val = (T 'w_off').ToLower() }
         $rows += @{ label = $m[0]; new = $val; old = '-'; changed = $diff; steps = '' }
@@ -1545,6 +1604,7 @@ function Do-Diff {
     $d = Read-Drone
     if (-not $d.id) { Fail (T 'f_noread'); return }
     $name = Name-For $d.id; if (-not $name) { return }
+    Thr-Band $name
     $who = "$($name.ToUpper()) $($d.id)"
     Kv (T 'kv_drone') $who
     $orig = Orig-Values $d.id
@@ -1659,6 +1719,7 @@ function Dispatch([string]$line) {
         elseif ($low -match $script:STR['rx_fix']) {
             $rest = $line.Trim().Substring($Matches[0].Length)
             if ($rest -match ('(?i)^\s*-' + (Opt 'p') + '\s+("([^"]+)"|(\S+))\s*(.*)$')) { Do-ProfileTune "$($Matches[2])$($Matches[3])" $Matches[4] }
+            elseif ($rest.ToLower() -match $script:STR['rx_liftoff']) { Do-Liftoff $rest.Substring($Matches[0].Length) }
             elseif ($rest.ToLower() -match $script:STR['rx_name']) { Do-Name $rest.Substring($Matches[0].Length) } elseif ($rest.ToLower() -match $script:STR['rx_sticks']) { Do-Sticks $rest.ToLower().Substring($Matches[0].Length) } elseif ($rest.ToLower() -match $script:STR['rx_ctl'] -and (Opt-M $rest)) { Do-Edit } elseif ($rest.ToLower() -match $script:STR['rx_horizon']) { Do-Horizon $rest.ToLower().Substring($Matches[0].Length) } else { Do-Fix $rest }
         }
         elseif ($low -notmatch $script:STR['rx_status'] -and $low -notmatch $script:STR['rx_remove'] -and ($pm = [regex]::Match($line, '(?i)(^|\s)-' + (Opt 'p') + '\s+("([^"]+)"|([^-\s]\S*))')).Success) {
