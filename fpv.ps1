@@ -3,7 +3,8 @@
 #   bind "NAME" -n              the same, and first saves a new profile from the standard set
 #   status                      full check: health and rates. Writes nothing.
 #   motors [-N]                 motor check, N seconds
-#   set controls / set sound    write the type's saved stick settings / switch beeps off
+#   set rates / set throttle    write the type's saved stick settings / its throttle curve
+#   set sound on|off            the beeper
 #   set name X                  change the name the drone shows on its OSD
 #   set liftoff N [-p NAME]     the OSD throttle at lift-off; throttle softer / stiffer then work around it
 #   set sticks on|off           show or hide the stick pictures on the OSD
@@ -47,7 +48,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.6'
+$VERSION = '2.7'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -614,9 +615,11 @@ function Do-Bind([string]$rest, [switch]$New) {
 function Do-Fix([string]$rest) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $low = $rest.ToLower()
-    $ctl = $low -match $script:STR['rx_ctl']; $snd = $low -match $script:STR['rx_snd']
-    if (-not ($ctl -or $snd)) { Note (T 'n_fixwhat'); return }
-    $what = @(); if ($ctl) { $what += (T 'w_ctl') }; if ($snd) { $what += (T 'w_snd') }
+    # set rates (also the older set controls) and set throttle are separate (user, 2026-12-09:
+    # "sometimes im not sure about the throttle curve, but i always want to have the rates fixed")
+    $ctl = $low -match $script:STR['rx_ctl']; $thr = $low -match $script:STR['rx_setthr']; $snd = $low -match $script:STR['rx_snd']
+    if (-not ($ctl -or $thr -or $snd)) { Note (T 'n_fixwhat'); return }
+    $what = @(); if ($ctl) { $what += (T 'w_ctl') }; if ($thr) { $what += (T 'w_thr') }; if ($snd) { $what += (T 'w_snd') }
 
     Rule (T 'r_fix' ($what -join ' + '))
     if (-not (Need-Bind)) { return }
@@ -632,22 +635,37 @@ function Do-Fix([string]$rest) {
     Kv (T 'kv_drone') "$NAME $id"
 
     $todo = [ordered]@{}
-    if ($ctl) {
-        $w = Wanted $name $id
-        if (-not $w.hasPreset) { Fail (T 'f_nopreset' $NAME); return }
-        # Always written in full, whether or not the drone already has the values: the command is
-        # the decision (user, 2026-10-09: "write and apply rates regardless").
-        foreach ($k in $w.want.Keys) { $todo[$k] = $w.want[$k] }
+    $w = Wanted $name $id
+    if (($ctl -or $thr) -and -not $w.hasPreset) { Fail (T 'f_nopreset' $NAME); return }
+    if ($thr) {
+        # the throttle curve only: the profile's (or a per-drone file's), always both values when named
+        foreach ($k in 'thr_mid', 'thr_expo') { if ($w.want.Contains($k)) { $todo[$k] = $w.want[$k] } }
         # A version of this tool up to 2026-10-09 wrote its own throttle curve (mid 45, expo 40) over
         # the builder's, in the active rate profile only. Where that exact pair is still in the
         # drone and nothing saved says otherwise, put back what its other rate profiles hold.
-        if ("$($d.vals['thr_mid'])" -eq '45' -and "$($d.vals['thr_expo'])" -eq '40' -and -not $todo.Contains('thr_mid') -and -not $todo.Contains('thr_expo')) {
+        if (-not $todo.Count -and "$($d.vals['thr_mid'])" -eq '45' -and "$($d.vals['thr_expo'])" -eq '40') {
             if ($d.otherThr.Count -eq 1 -and $d.otherThr[0] -ne '45/40') {
                 $mid, $expo = $d.otherThr[0] -split '/'
                 $todo['thr_mid'] = $mid; $todo['thr_expo'] = $expo
                 Kv (T 'kv_thr_back') "45 / 40 -> $mid / $expo" 'Yellow'
             } else { Warn (T 'w_thr_unknown') }
         }
+        if ($todo.Count) {
+            $tm = $d.vals['thr_mid']; if ($todo.Contains('thr_mid')) { $tm = $todo['thr_mid'] }
+            $te = $d.vals['thr_expo']; if ($todo.Contains('thr_expo')) { $te = $todo['thr_expo'] }
+            Kv (T 'kv_thr') "$($d.vals['thr_mid']) / $($d.vals['thr_expo']) -> $tm / $te"
+        }
+        else {
+            Note (T 'n_nothrsaved' $NAME)
+            if (-not ($ctl -or $snd)) { return }
+            $thr = $false
+        }
+    }
+    if ($ctl) {
+        # Always written in full, whether or not the drone already has the values: the command is
+        # the decision (user, 2026-10-09: "write and apply rates regardless"). The throttle curve
+        # is left out: that is set throttle.
+        foreach ($k in $w.want.Keys) { if ($k -notin 'thr_mid', 'thr_expo') { $todo[$k] = $w.want[$k] } }
         $level = Stiff-Level $name
         if ($level -ne 0 -and $null -ne $d.vals['p_roll']) {
             $pw = Pid-Wanted (Pid-Base $d $name) $level
@@ -668,7 +686,7 @@ function Do-Fix([string]$rest) {
     if ($sndWant -eq 'off') { $sound = @('beeper -ALL', 'beacon -RX_LOST', 'beacon -RX_SET'); Step (T 's_snd' (T 'w_off').ToLower()) -Plain }
     if ($sndWant -eq 'on') { $sound = @('beeper ALL'); Step (T 's_snd' (T 'w_on').ToLower()) -Plain }
 
-    $done = @(); if ($ctl) { $done += (T 'done_ctl') }; if ($snd) { $done += (T 'done_snd') }
+    $done = @(); if ($ctl) { $done += (T 'done_ctl') }; if ($thr) { $done += (T 'done_thr') }; if ($snd) { $done += (T 'done_snd') }
     $ok = Write-And-Verify $name $id $todo $sound
     if ($ok -and $snd) { Set-Mark-Saved $name 'sound' $sndWant }
     Log "$name $id fix $($done -join '+') ok=$ok"
@@ -1720,7 +1738,7 @@ function Dispatch([string]$line) {
             $rest = $line.Trim().Substring($Matches[0].Length)
             if ($rest -match ('(?i)^\s*-' + (Opt 'p') + '\s+("([^"]+)"|(\S+))\s*(.*)$')) { Do-ProfileTune "$($Matches[2])$($Matches[3])" $Matches[4] }
             elseif ($rest.ToLower() -match $script:STR['rx_liftoff']) { Do-Liftoff $rest.Substring($Matches[0].Length) }
-            elseif ($rest.ToLower() -match $script:STR['rx_name']) { Do-Name $rest.Substring($Matches[0].Length) } elseif ($rest.ToLower() -match $script:STR['rx_sticks']) { Do-Sticks $rest.ToLower().Substring($Matches[0].Length) } elseif ($rest.ToLower() -match $script:STR['rx_ctl'] -and (Opt-M $rest)) { Do-Edit } elseif ($rest.ToLower() -match $script:STR['rx_horizon']) { Do-Horizon $rest.ToLower().Substring($Matches[0].Length) } else { Do-Fix $rest }
+            elseif ($rest.ToLower() -match $script:STR['rx_name']) { Do-Name $rest.Substring($Matches[0].Length) } elseif ($rest.ToLower() -match $script:STR['rx_sticks']) { Do-Sticks $rest.ToLower().Substring($Matches[0].Length) } elseif ($rest.ToLower() -match $script:STR['rx_ctl'] -and (Opt-M $rest)) { Do-Edit } elseif ($rest.ToLower() -match $script:STR['rx_setthr'] -and (Opt-M $rest)) { Do-ThrEdit } elseif ($rest.ToLower() -match $script:STR['rx_horizon']) { Do-Horizon $rest.ToLower().Substring($Matches[0].Length) } else { Do-Fix $rest }
         }
         elseif ($low -notmatch $script:STR['rx_status'] -and $low -notmatch $script:STR['rx_remove'] -and ($pm = [regex]::Match($line, '(?i)(^|\s)-' + (Opt 'p') + '\s+("([^"]+)"|([^-\s]\S*))')).Success) {
             # tuning words with -p NAME anywhere ("yaw more -p NAME"): the saved profile, as set -p NAME

@@ -82,28 +82,28 @@ Check 'status says nothing about saved settings' (-not $o.Contains((T 'preset_st
 Check 'no line carries a clock time' (-not ($o -match '\d\d:\d\d:\d\d'))
 
 # ---------------------------------------------------------------- fix
-$o = Line $C.fix_ctl
+$o = Line $C.fix_all
 Check 'fix controls writes all 15 values' ((Val 'roll_srate') -eq '25' -and (Val 'yaw_srate') -eq '30' -and (Val 'thr_expo') -eq '25' -and (Val 'deadband') -eq '3' -and (Val 'f_pitch') -eq '40' -and (Val 'rc_smoothing_auto_factor') -eq '60')
 Check 'fix controls confirms by reading back' ($o.Contains((T 'ok_confirmed' 15)) -and $o.Contains((T 'done_ctl')))
 Check 'fix controls saves an after copy' (@(Get-ChildItem (Join-Path $data 'quads') -Filter '*_SIM_5150aaaa_after.txt').Count -eq 1)
 $before = $script:saves
-$o = Line $C.fix_ctl
+$o = Line $C.fix_all
 Check 'fix controls always writes in full, even when the drone already has the values' ($script:saves -eq $before + 1 -and $o.Contains((T 'ok_confirmed' 15)))
 $o = Line "$($C.bind) SIM"
 Check 'a second bind does not overwrite the first copy of the drone' (@(Get-ChildItem (Join-Path $data 'quads') -Filter '*_5150aaaa_before.txt').Count -eq 1 -and (Get-Content $copy.FullName -Raw) -match 'set roll_srate = 15')
 $o = Line $C.fix_short
-Check 'the bare word works as fix controls' ($o.Contains((T 'r_fix' (T 'w_ctl'))) -and $o.Contains((T 'ok_confirmed' 15)))
+Check 'the bare word works as set rates' ($o.Contains((T 'r_fix' (T 'w_ctl'))) -and $o.Contains((T 'ok_confirmed' 14)))
 $o = Line $C.fix_snd
 Check 'fix sound switches the beeps off and confirms' (-not $script:fc.beeps -and (Has $o 'ok_snd'))
 Check 'the sound choice is kept with the type' ((Preset 'SIM') -match '# sound: off')
 $o = Line $C.snd_on
 Check 'set sound on brings the buzzer back and confirms' ($script:fc.beeps -and (Has $o 'ok_snd_on') -and (Preset 'SIM') -match '# sound: on' -and $script:sent -contains 'beeper ALL')
-$o = Line $C.fix_snd; $script:fc.beeps = $true; $o = Line $C.fix_ctl
+$o = Line $C.fix_snd; $script:fc.beeps = $true; $o = Line $C.fix_all
 Check 'set controls applies the saved sound choice' (-not $script:fc.beeps -and (Has $o 'ok_snd'))
 # a file of one drone's own values (made by hand, by its id) is written on top of the type's
 New-Item -ItemType Directory -Force (Join-Path $data 'presets\drones') | Out-Null
 Set-Content (Join-Path $data 'presets\drones\5150aaaa.txt') -Encoding utf8 -Value @('# this drone only', 'set thr_mid = 100', 'set thr_expo = 100')
-$o = Line $C.fix_ctl
+$o = Line $C.fix_all
 Check 'one drone''s own values are written on top of the type''s' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '100' -and (Val 'roll_srate') -eq '25')
 [IO.File]::Delete((Join-Path $data 'presets\drones\5150aaaa.txt'))
 $script:fc.rates.thr_mid = '50'; $script:fc.rates.thr_expo = '25'
@@ -196,12 +196,12 @@ $script:fc.gyro = 'ICM42688P'
 $script:fc = New-FC '77bb00112233445566778899'
 $o = Line $C.bind_none
 Check 'bind with no name uses the last quad type' ($o.Contains('77bb0011') -and $o.Contains('SIM'))
-$o = Line $C.fix_ctl
+$o = Line $C.fix_all
 Check 'the next drone gets the type''s rates and its stiffness level' ((Val 'roll_srate') -eq '22' -and (Val 'yaw_srate') -eq '34' -and (Val 'thr_expo') -eq '25' -and (Val 'p_roll') -eq '78' -and (Val 'd_pitch') -eq '78')
 
 $script:fc = New-FC 'c0ffee001122334455667788' 'OTHER'
 $o = Line "$($C.bind) SIM"
-$o = Line $C.fix_ctl
+$o = Line $C.fix_all
 Check 'a drone whose own name differs from its type is set without any question' ((Val 'roll_srate') -eq '22' -and -not $o.Contains((T 'yn')))
 
 # set name: the name the drone shows on its OSD
@@ -221,12 +221,12 @@ $o = Line $C.old_fix
 Check 'the old word for set still works' ($o.Contains((T 'r_fix' (T 'w_ctl'))) -and $o.Contains((T 'done_ctl')))
 $script:fc = New-FC 'abcdef001122334455667788' 'NEWQ1'
 $o = Line "$($C.bind) NEWQ"
-$o = Line $C.fix_ctl
+$o = Line $C.fix_all
 Check 'a new type: fix controls says so and writes nothing' ($o.Contains((T 'f_nopreset' 'NEWQ')) -and (Val 'roll_srate') -eq '15')
 $o = Line $C.yaw_more @('y')
 Check 'a new type: a confirmed change creates its saved settings' ((Test-Path (Join-Path $data 'presets\NEWQ.txt')) -and (Preset 'NEWQ') -match 'set yaw_srate = 19')
 Add-Content (Join-Path $data 'presets\NEWQ.txt') 'set no_such_setting = 1'
-$o = Line $C.fix_ctl
+$o = Line $C.fix_all
 Check 'a line the drone rejects is reported, not hidden' ((Has $o 'f_rejected') -and (Has $o 'b_problems'))
 
 # a type with no file of its own, once the standard set exists
@@ -235,12 +235,12 @@ Set-Content (Join-Path $data 'presets\_default.txt') -Encoding utf8 -Value @(
     'set thr_mid = 43', 'set thr_expo = 40', 'set deadband = 4')
 $script:fc = New-FC 'dddd00001111222233334444' 'ZED7'
 $o = Line "$($C.bind) ZED"
-$o = Line $C.fix_ctl
+$o = Line $C.fix_all
 Check 'fix controls writes the standard set to it' ((Val 'roll_srate') -eq '25' -and (Val 'thr_mid') -eq '43' -and (Val 'thr_expo') -eq '40' -and (Val 'deadband') -eq '4')
 $o = Line $C.yaw_more @('y')
 Check 'a change for a new type starts its file from the standard set' ((Preset 'ZED') -match 'set thr_mid = 43' -and (Preset 'ZED') -match 'set yaw_srate = 31')
 $script:fc = New-FC 'eeee00001111222233334444' 'ZED7'
-$o = Line "$($C.bind) ZED"; $o = Line $C.fix_ctl
+$o = Line "$($C.bind) ZED"; $o = Line $C.fix_all
 Check 'the next drone of that type gets the standard set plus the change' ((Val 'thr_mid') -eq '43' -and (Val 'yaw_srate') -eq '31' -and (Val 'roll_srate') -eq '25')
 
 # a name may be typed in any case and any letters, without quotes
@@ -253,25 +253,25 @@ Check 'a lower-case name in the console language is accepted' ($o.Contains($C.od
 Set-Content (Join-Path $data 'presets\THR.txt') -Encoding utf8 -Value @('# rates only', 'set roll_srate = 25')
 $script:fc = New-FC 'aaaa11110000222233334444' 'THR20'
 $script:fc.rates.thr_mid = '45'; $script:fc.rates.thr_expo = '40'; $script:fc.otherThr = @('100', '100')
-$o = Line "$($C.bind) THR"; $o = Line $C.fix_ctl
+$o = Line "$($C.bind) THR"; $o = Line $C.fix_all
 Check 'the old tool''s throttle curve is replaced by what the other rate profiles hold' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '100' -and $o.Contains('45 / 40 -> 100 / 100') -and (Val 'roll_srate') -eq '25')
 $script:fc = New-FC 'bbbb11110000222233334444' 'THR20'
 $script:fc.rates.thr_mid = '45'; $script:fc.rates.thr_expo = '40'
-$o = Line "$($C.bind) THR"; $o = Line $C.fix_ctl
+$o = Line "$($C.bind) THR"; $o = Line $C.fix_all
 Check 'with the other profiles at firmware default it goes back to the default curve' ((Val 'thr_mid') -eq '50' -and (Val 'thr_expo') -eq '0')
 $script:fc = New-FC 'cccc11110000222233334444' 'THR20'
 $script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '100'; $script:fc.otherThr = @('100', '100')
-$o = Line "$($C.bind) THR"; $n0 = $script:sent.Count; $o = Line $C.fix_ctl
+$o = Line "$($C.bind) THR"; $n0 = $script:sent.Count; $o = Line $C.fix_all
 Check 'a throttle curve the tool did not write is never touched' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '100' -and -not $o.Contains((T 'kv_thr_back')) -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set thr_'))
 # a type whose saved settings name a throttle curve: every drone of the type gets that curve
 Set-Content (Join-Path $data 'presets\CRV.txt') -Encoding utf8 -Value @('# with its own throttle curve', 'set roll_srate = 25', 'set thr_mid = 100', 'set thr_expo = 78')
 $script:fc = New-FC 'dddd11110000222233334444' 'CRV20'
 $script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '100'; $script:fc.otherThr = @('100', '100')
-$o = Line "$($C.bind) CRV"; $o = Line $C.fix_ctl
+$o = Line "$($C.bind) CRV"; $o = Line $C.fix_all
 Check 'a throttle curve named in a type''s settings is written' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '78' -and (Val 'roll_srate') -eq '25')
 $script:fc = New-FC 'eeee11110000222233334444' 'CRV20'
 $script:fc.rates.thr_mid = '45'; $script:fc.rates.thr_expo = '40'; $script:fc.otherThr = @('100', '100')
-$o = Line "$($C.bind) CRV"; $o = Line $C.fix_ctl
+$o = Line "$($C.bind) CRV"; $o = Line $C.fix_all
 Check 'and it is what a drone with the old tool''s curve gets, not the builder''s' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '78' -and -not $o.Contains((T 'kv_thr_back')))
 
 # ---------------------------------------------------------------- throttle softer / sharper
@@ -328,7 +328,7 @@ Check 'set sticks off hides them and keeps their place' ((Val 'osd_stick_overlay
 $script:fc = New-FC 'eeee22220000222233334444' 'STK21'
 $o = Line "$($C.bind) STK"; $o = Line $C.sticks_on; $o = Line $C.sticks_off; $o = Line $C.sticks_on
 $script:fc = New-FC 'ffff22220000222233334444' 'STK22'
-$o = Line "$($C.bind) STK"; $o = Line $C.fix_ctl
+$o = Line "$($C.bind) STK"; $o = Line $C.fix_all
 Check 'the choice is kept with the type: set controls gives the next drone its sticks' ((Preset 'STK') -match '# sticks: on' -and -not ((Preset 'STK') -match '# sticks: off') -and (Val 'osd_stick_overlay_left_pos') -eq '14567' -and (Val 'osd_stick_overlay_radio_mode') -eq '2')
 $before = $script:saves; $o = Line $C.sticks
 Check 'set sticks alone lists the two choices' ((Has $o 'n_stickswhat') -and $script:saves -eq $before)
@@ -340,7 +340,7 @@ $script:fc = New-FC 'aaaa33330000222233334444' 'HOR20'
 $o = Line "$($C.bind) HOR"; $o = Line $C.hor_on
 Check 'set horizon on shows the horizon line where it is and keeps the choice with the type' ((Val 'osd_ah_pos') -eq '14542' -and (Preset 'HOR') -match '# horizon: on')
 $script:fc = New-FC 'bbbb33330000222233334444' 'HOR21'
-$o = Line "$($C.bind) HOR"; $o = Line $C.fix_ctl
+$o = Line "$($C.bind) HOR"; $o = Line $C.fix_all
 Check 'set controls gives the next drone of the type its horizon' ((Val 'osd_ah_pos') -eq '14542')
 $o = Line $C.hor_off
 Check 'set horizon off hides it' ((Val 'osd_ah_pos') -eq '206' -and (Preset 'HOR') -match '# horizon: off')
@@ -382,7 +382,7 @@ $script:typed = @{ p_roll = '60' }; $script:toProfile = $true
 $o = Line $C.pid_edit
 Check 'saved to the profile the typed PID stays there, level 0' ((Val 'p_roll') -eq '60' -and (Preset 'PDM') -match 'set p_roll = 60' -and (Preset 'PDM') -match '# stiffness: 0')
 $script:fc = New-FC 'eeee33330000222233334444' 'PDM21'
-$o = Line "$($C.bind) PDM"; $o = Line $C.fix_ctl
+$o = Line "$($C.bind) PDM"; $o = Line $C.fix_all
 Check 'set controls gives the next drone of the type the typed PID' ((Val 'p_roll') -eq '60' -and (Val 'd_pitch') -eq '40')
 $o = Line $C.pid_stiffer @('y')
 Check 'pid stiffer then scales from the typed values' ((Val 'p_roll') -eq '66' -and (Preset 'PDM') -match '# stiffness: 1' -and (Preset 'PDM') -match 'set p_roll = 60')
@@ -425,7 +425,7 @@ $script:fc = New-FC 'aaaa44440000222233334444' 'DIF20'
 $script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '100'; $script:fc.otherThr = @('100', '100')
 $o = Line "$($C.bind) DIF"; $before = $script:saves; $o = Line $C.diff
 Check 'status -diff on an untouched drone: every value, nothing marked, nothing written' ((Has $o 'r_diff') -and $o.Contains('70 / 150') -and $o.Contains(((T 'df_same_bar') -f 'DIF aaaa4444', '').Substring(0, 24)) -and -not $o.Contains('=> ') -and $script:saves -eq $before)
-$o = Line $C.fix_ctl; $o = Line (Again $C.thr_softer 2); $o = Line $C.pid_stiffer @('y'); $o = Line $C.diff
+$o = Line $C.fix_all; $o = Line (Again $C.thr_softer 2); $o = Line $C.pid_stiffer @('y'); $o = Line $C.diff
 Check 'a changed value is marked and shown old -> new' ($o.Contains('=> ') -and ($o -match '70 / 150 \S+\s+->\s+50 / 220') -and $o.Contains(((T 'df_bar') -f 'DIF aaaa4444', 4, 0, '').Substring(0, 30)))
 Check 'steps are said in words: 2 x softer, 1 x stiffer' ($o.Contains((T 'df_times' 2 (T 'w_softer').ToLower())) -and $o.Contains((T 'df_times' 1 (T 'w_stiffer').ToLower())) -and ($o -match '100 / 100\s+->\s+100 / 80'))
 $before = $script:saves; $o = Line $C.restore @('n')
@@ -436,7 +436,7 @@ Check 'and leaves the profile alone' ((Preset 'DIF') -match 'set thr_expo = 80' 
 $before = $script:saves; $o = Line $C.restore @('y')
 Check 'a second restore has nothing to do' ((Has $o 'n_restore_same') -and $script:saves -eq $before)
 [IO.File]::Delete((Join-Path $data 'quads\orig_aaaa4444.txt'))
-$o = Line $C.fix_ctl; $o = Line $C.diff
+$o = Line $C.fix_all; $o = Line $C.diff
 Check 'a drone bound by an older version is compared with its saved before listing' ($o.Contains('=> ') -and ($o -match '100 / 100\s+->\s+100 / 80') -and -not $o.Contains('50 / 220'))
 
 # ---------------------------------------------------------------- status -p NAME: a saved profile, no drone
@@ -464,7 +464,7 @@ Check 'leaving the list binds nothing' ((Last-Name) -eq 'ZED' -and -not $o.Conta
 # ---------------------------------------------------------------- the session: bind first, this drone only
 $script:cur = $null   # as in a window just opened
 $script:fc = New-FC 'cdcd66660000222233334444' 'SES20'
-$n0 = $script:sent.Count; $o = Line $C.fix_ctl
+$n0 = $script:sent.Count; $o = Line $C.fix_all
 Check 'with nothing bound, a writing command stops before touching USB' ((Has $o 'f_nobind') -and $script:sent.Count -eq $n0)
 $o = Line $C.motors
 Check 'and so does the motor run' ((Has $o 'f_nobind') -and $script:sent.Count -eq $n0)
@@ -474,11 +474,11 @@ $o = Line "$($C.prof) DIF"
 Check 'a saved profile can be read with nothing bound' ($o.Contains((T 'r_profile' 'DIF')) -and -not (Has $o 'f_nobind'))
 $o = Line "$($C.bind) SES"
 $script:fc = New-FC 'cdcd66660000222233334444' 'SES20'   # the same drone, unplugged and plugged back in
-$before = $script:saves; $o = Line $C.fix_ctl
+$before = $script:saves; $o = Line $C.fix_all
 Check 'the same drone plugged back in carries on: it is known by its id' ($script:saves -eq $before + 1 -and -not (Has $o 'f_otherdrone'))
 $script:fc = New-FC 'efef66660000222233334444' 'SES21'   # another drone on the cable
 $before = $script:saves; $n0 = $script:sent.Count
-$o = Line $C.fix_ctl
+$o = Line $C.fix_all
 Check 'another drone on the cable: stopped, named, nothing written' ($o.Contains((T 'f_otherdrone' 'efef6666' 'cdcd6666')) -and $script:saves -eq $before)
 $n0 = $script:sent.Count; $o = Line $C.motors
 Check 'the motor run checks the id itself and nothing spins' (-not (@($script:sent | Select-Object -Skip $n0) -contains 'motor 255 1050') -and $o.Contains('efef6666') -and $o.Contains('cdcd6666'))
@@ -567,6 +567,27 @@ $script:fc = New-FC 'dddd77770000222233334444' 'NOC20'
 $script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '100'
 $o = Line "$($C.bind) NOC"; $o = Line "$($C.liftoff) 30"
 Check 'with a bound drone and no curve in the profile, the drone''s own curve is read' ((Preset 'NOC') -match '# liftoff: 66')
+
+# ---------------------------------------------------------------- set rates and set throttle are separate
+Set-Content (Join-Path $data 'presets\SPL.txt') -Encoding utf8 -Value @('# rates and a curve', 'set roll_srate = 25', 'set thr_mid = 100', 'set thr_expo = 70')
+$script:fc = New-FC 'eeee99990000222233334444' 'SPL20'
+$script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '100'
+$o = Line "$($C.bind) SPL"; $n0 = $script:sent.Count
+$o = Line $C.fix_ctl
+Check 'set rates writes the rates and leaves the throttle curve alone' ((Val 'roll_srate') -eq '25' -and (Val 'thr_expo') -eq '100' -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set thr_') -and $o.Contains((T 'done_ctl')))
+$script:fc.rates.roll_srate = '15'; $n0 = $script:sent.Count
+$o = Line $C.old_ctl
+Check 'the older set controls is set rates now' ((Val 'roll_srate') -eq '25' -and (Val 'thr_expo') -eq '100' -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set thr_'))
+$script:fc.rates.roll_srate = '15'; $n0 = $script:sent.Count
+$o = Line $C.set_thr
+Check 'set throttle writes only the profile''s throttle curve' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '70' -and (Val 'roll_srate') -eq '15' -and $o.Contains('100 / 100 -> 100 / 70') -and $o.Contains((T 'done_thr')) -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set roll_'))
+Set-Content (Join-Path $data 'presets\SPL.txt') -Encoding utf8 -Value @('# rates only', 'set roll_srate = 25')
+$s0 = $script:saves; $o = Line $C.set_thr
+Check 'set throttle on a profile with no curve says so and writes nothing' ($o.Contains((T 'n_nothrsaved' 'SPL')) -and $script:saves -eq $s0 -and (Val 'thr_expo') -eq '70')
+$script:typed = @{ thr_expo = '55' }; $script:toProfile = $true
+$o = Line $C.set_thr_edit
+Check 'set throttle -m opens the throttle editor' ($script:opened -contains 'thr_expo=70' -and (Val 'thr_expo') -eq '55')
+$script:typed = @{}
 
 # ---------------------------------------------------------------- the safety limit
 # everything the console ever sent must pass bf.ps1's own guard
