@@ -48,7 +48,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.8.1'
+$VERSION = '2.8.2'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -147,12 +147,45 @@ function Local-Error([string]$m) {
 }
 
 # ---------------------------------------------------------------- drone I/O
+# Ports that can be a drone right now: Windows' list also keeps ports that are gone (four COM4
+# entries with nothing plugged in, on the workshop PC), Bluetooth links and built-in ports. The
+# same check is in bf.ps1, which explains it.
+function Drone-Ports {
+    if (-not ('FpvW.K' -as [type])) {
+        Add-Type -Namespace FpvW -Name K -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, int max);'
+    }
+    $sb = New-Object System.Text.StringBuilder 512; $out = @()
+    foreach ($n in @([System.IO.Ports.SerialPort]::GetPortNames() | Select-Object -Unique)) {
+        [void]$sb.Clear()
+        if ([FpvW.K]::QueryDosDevice($n, $sb, 512) -eq 0) { continue }
+        if ("$sb" -match '\\Device\\(BthModem|Serial)\d') { continue }
+        $out += $n
+    }
+    return ,$out
+}
 function Wait-Port([int]$seconds = 15) {
     for ($i = 0; $i -lt $seconds * 10; $i++) {
-        if ([System.IO.Ports.SerialPort]::GetPortNames().Count -gt 0) { return $true }
+        if ((Drone-Ports).Count -gt 0) { return $true }
         Tick; Start-Sleep -Milliseconds 100
     }
     return $false
+}
+# With no port after the wait: is something plugged in that Windows could not start (bad cable or
+# contact), or a drone in firmware-flashing mode (it has no serial port then)? English, like
+# bf.ps1's messages, and mapped to the console's language the same way. Empty when nothing is seen.
+function Usb-Hint {
+    try {
+        $usb = @(Get-CimInstance Win32_PnPEntity -Filter "DeviceID LIKE 'USB%'")
+        foreach ($u in $usb) { if ($u.DeviceID -match 'VID_(0483|2E3C)&PID_DF11') { return 'Drone in DFU mode.' } }
+        # only what looks like a drone: a device that failed to say what it is (Windows lists it as
+        # VID_0000, "Unknown USB Device"), or a flight controller's or USB-serial chip with an
+        # error. Not any other gadget with a missing driver, not one switched off on purpose (22).
+        foreach ($u in $usb) {
+            $c = [int]$u.ConfigManagerErrorCode
+            if ($c -ne 0 -and $c -ne 22 -and $u.DeviceID -match 'VID_(0000|0483|2E3C|10C4|1A86|0403)') { return "USB device failed to start (code $c)." }
+        }
+    } catch { }
+    return ''
 }
 
 # bf.ps1 runs on a second thread so the scanner on the open step line keeps moving
@@ -173,12 +206,12 @@ function Run-BF([string[]]$commands, [bool]$save) {
 # One bf.ps1 session. Every session ends with the drone restarting, so wait for it first.
 function Talk([string[]]$commands, [switch]$Save, [switch]$AfterReboot) {
     if ($AfterReboot) { Busy 2000 }
-    if (-not (Wait-Port 15)) { throw 'No drone on USB.' }
+    if (-not (Wait-Port 15)) { $h = Usb-Hint; if ($h) { throw $h }; throw 'No drone on USB.' }
     if ($AfterReboot) { Busy 3000 }
     for ($try = 1; $try -le 6; $try++) {
         try { return (Run-BF $commands ([bool]$Save)) }
         catch {
-            if ("$($_.Exception.Message) $($_.Exception.InnerException.Message)" -notmatch 'busy|No serial|not functioning|port is closed') { throw }
+            if ("$($_.Exception.Message) $($_.Exception.InnerException.Message)" -notmatch 'in use by|USB not working|No serial|not functioning|port is closed') { throw }
             if ($try -eq 6) { throw }
             Busy 2000
         }
@@ -560,7 +593,7 @@ function Name-For([string]$id) {
 }
 function Acquire {
     Step (T 's_find')
-    if (-not (Wait-Port 15)) { Fail (T 'f_nousb'); return $false }
+    if (-not (Wait-Port 15)) { $h = Usb-Hint; if ($h) { Fail (Local-Error $h) } else { Fail (T 'f_nousb') }; return $false }
     return $true
 }
 

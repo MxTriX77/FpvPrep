@@ -52,7 +52,7 @@
     # ---- shared steps and failures
     s_find = 'acquiring drone on USB'
     f_nousb = 'no drone on USB. Re-seat the cable and try again.'
-    f_noread = 'could not read the drone. Is the Betaflight program open? Close it.'
+    f_noread = 'could not read the drone. Re-plug it and retry; if the Betaflight program is open, close it.'
     f_unknowncmd = 'unknown command. type  help'
     kv_id = 'drone id'; kv_craft = 'calls itself'; kv_fw = 'firmware'; kv_seen = 'bound before'
     seen_yes = 'YES'; seen_no = 'no - new drone'
@@ -62,10 +62,15 @@
         @('Could not read the drone id', 'could not read the drone''s id, so nothing was run.'),
         @('port is closed|does not exist', 'the drone dropped off USB in the middle. Check the cable, then run the command again.'),
         @('No serial port|No drone on USB', 'no drone on USB. Re-seat the cable.'),
+        @('is in use by another program', 'the port is held by another program: Betaflight, a web configurator tab in a browser, or another drone tool. Close it or press Disconnect in it; if nothing is open, re-plug the drone.'),
+        @('is in use by (.+)\.$', 'the port is held by {1}. Close it or press Disconnect in it.'),
+        @('USB not working', 'the drone is on USB but its port does not work. Re-plug it; if it repeats, try another cable or USB socket.'),
+        @('DFU mode', 'the drone is in firmware-flashing mode (DFU), so it has no port. Unplug it and plug it back in without holding the boot button.'),
+        @('USB device failed to start', 'something is plugged in, but Windows could not start it: a bad cable or contact. Re-plug it, or try another cable or USB socket.'),
         @('is busy', 'the port is busy. Close the Betaflight program or press Disconnect in it.'),
         @('Several ports', 'this PC has several serial ports and I cannot pick one: {0}'),
         @('Refused', 'refused: that is not a flight-feel setting. {0}'),
-        @('No CLI answer', 'the drone does not answer. Close the Betaflight program and retry.')
+        @('No CLI answer', 'the drone does not answer. Re-plug it and retry; if the Betaflight program is open, close it.')
     )
 
     # ---- bind

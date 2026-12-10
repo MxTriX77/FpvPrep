@@ -461,6 +461,26 @@ $script:choice = $null; Set-Content (Join-Path $data 'quads\last.txt') 'ZED' -En
 $o = Line $C.bind_ls
 Check 'leaving the list binds nothing' ((Last-Name) -eq 'ZED' -and -not $o.Contains('abab5555'))
 
+# ---------------------------------------------------------------- linking: no drone, ports that won't open
+# the USB side is stood in for: no port appears, and Usb-Hint says what Windows sees
+function Wait-Port([int]$seconds = 15) { return $false }
+function Usb-Hint { return $script:hint }
+$script:hint = ''; $o = Line $C.status
+Check 'no port at all: no drone on USB' ((Has $o 'f_nousb'))
+$script:hint = 'Drone in DFU mode.'; $o = Line $C.status
+Check 'a drone in flashing mode is named as such' ($o.Contains((Local-Error 'Drone in DFU mode.')) -and $o -match 'DFU' -and -not (Has $o 'f_nousb'))
+$script:hint = 'USB device failed to start (code 43).'; $o = Line $C.status
+Check 'a device Windows could not start points at the cable, not at Betaflight' ($o.Contains((Local-Error 'USB device failed to start (code 43).')) -and $o -notmatch 'Betaflight')
+function Wait-Port([int]$seconds = 15) { return $true }
+Check 'a port that will not open is said by its real cause, Betaflight only when another program holds it' ((Local-Error 'USB not working on COM5: x') -notmatch 'Betaflight' -and (Local-Error 'COM5 is in use by betaflight-configurator.') -match 'betaflight-configurator' -and (Local-Error 'COM5 is in use by another program.') -match 'Betaflight' -and (Local-Error 'No serial port found. Is the drone plugged in by USB?') -notmatch 'Betaflight')
+$n0 = $script:sent.Count; $script:tries = 0
+function Run-BF([string[]]$commands, [bool]$save) { $script:tries++; throw 'COM5 is in use by another program.' }
+function Busy([int]$ms) { }
+$o = Line $C.status
+Check 'a port in use is tried again a few times, then said so' ($script:tries -eq 6 -and $o.Contains((Local-Error 'COM5 is in use by another program.')))
+function Run-BF([string[]]$commands, [bool]$save) {
+    if ($script:requireId -and $script:fc.id.Substring(0, 8) -ne $script:requireId) { throw "Different drone: $($script:fc.id.Substring(0, 8)) (bound: $script:requireId)" }
+    $script:sent += $commands; if ($save) { $script:saves++ }; return (Sim-FC $commands $save) }
 # ---------------------------------------------------------------- the session: bind first, this drone only
 $script:cur = $null   # as in a window just opened
 $script:fc = New-FC 'cdcd66660000222233334444' 'SES20'

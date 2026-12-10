@@ -23,22 +23,61 @@ if ($blocked.Count) { throw "Refused, not a flight-feel setting: $($blocked -joi
 function Open-Port([string]$name) {
     $p = New-Object System.IO.Ports.SerialPort $name, 115200, 'None', 8, 'One'
     $p.DtrEnable = $true; $p.RtsEnable = $true; $p.ReadTimeout = 200; $p.NewLine = "`n"
-    $p.Open(); return $p
+    try { $p.Open() } catch { $p.Dispose(); throw }
+    return $p
+}
+# Ports that can be a drone right now. Windows' own list keeps ports that are gone: on the
+# workshop PC it held four COM4 entries with nothing plugged in, and opening one fails with "file
+# not found", which used to come out as "busy, close Betaflight" even across restarts. It also
+# holds Bluetooth links and built-in ports, never a drone (a Bluetooth port can hang on open).
+# QueryDosDevice says whether the port exists now and what is behind it. The same check is in
+# fpv.ps1 (Drone-Ports), which waits for the drone.
+function Drone-Ports {
+    if (-not ('FpvW.K' -as [type])) {
+        Add-Type -Namespace FpvW -Name K -MemberDefinition '[DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, int max);'
+    }
+    $sb = New-Object System.Text.StringBuilder 512; $out = @()
+    foreach ($n in @([System.IO.Ports.SerialPort]::GetPortNames() | Select-Object -Unique)) {
+        [void]$sb.Clear()
+        if ([FpvW.K]::QueryDosDevice($n, $sb, 512) -eq 0) { continue }
+        if ("$sb" -match '\\Device\\(BthModem|Serial)\d') { continue }
+        $out += $n
+    }
+    return ,$out
+}
+# Why a port would not open: in use by another program, gone, or the USB side not working
+function Port-Why($e) {
+    $x = $e; while ($x.InnerException) { $x = $x.InnerException }
+    if ($x -is [System.UnauthorizedAccessException]) { return 'inuse' }
+    if ($x -is [System.IO.FileNotFoundException] -or "$($x.Message)" -match 'does not exist|Could not find') { return 'gone' }
+    return 'broken'
+}
+# Programs that hold a drone's port while connected, if one is running (the web configurator in a
+# browser cannot be told apart from any other browser, so it is only named in the message)
+function Port-Holders {
+    $rx = 'betaflight|inav|emuflight|expresslrs|edgetx|blheli|esc-configurator|bluejay|putty|termite|realterm|arduino'
+    try { return @(Get-Process | Where-Object { $_.ProcessName -match $rx } | ForEach-Object { $_.ProcessName } | Select-Object -Unique) } catch { return @() }
+}
+function Open-Failed([string[]]$names, [string[]]$why, [string]$detail) {
+    if ($why -contains 'inuse') {
+        $who = Port-Holders
+        if ($who.Count) { throw "$($names -join ', ') is in use by $($who -join ', ')." }
+        throw "$($names -join ', ') is in use by another program."
+    }
+    if ($why -contains 'broken') { throw "USB not working on $($names -join ', '): $detail" }
+    throw 'No serial port found. Is the drone plugged in by USB?'
 }
 $sp = $null
 if ($Port) {
     try { $sp = Open-Port $Port }
-    catch { throw "$Port is busy. Press Disconnect in Betaflight Configurator (the app can stay open), then retry." }
+    catch { Open-Failed @($Port) @(Port-Why $_.Exception) $_.Exception.Message }
 } else {
-    # Each flight controller gets its own port number in Windows, and the list Windows gives can
-    # still hold the previous drone's port for a while after it was unplugged (seen on real drones:
-    # COM5 + COM6, COM28 + COM30). So: wait a little for the list to settle; if several remain,
-    # try the ones that are really plugged in first (flight controllers' USB serial, ST or Artery
-    # chip, before anything else), newest number first, and take the first that opens. A port
-    # that is only left over in the list cannot be opened, so it is skipped.
+    # Each flight controller gets its own port number in Windows. Wait a little for the list to
+    # settle; if several real ports remain, try flight controllers' USB serial (ST or Artery chip)
+    # first, newest number first, and take the first that opens.
     $ports = @()
     for ($try = 0; $try -lt 10; $try++) {
-        $ports = @([System.IO.Ports.SerialPort]::GetPortNames() | Select-Object -Unique)
+        $ports = Drone-Ports
         if ($ports.Count -eq 1) { break }
         Start-Sleep -Milliseconds 500
     }
@@ -56,9 +95,11 @@ if ($Port) {
         } catch { }
         $pick = @(@(& $newest $fc) + @(& $newest $present) + @(& $newest $ports) | Select-Object -Unique)
     }
-    foreach ($name in $pick) { try { $sp = Open-Port $name; $Port = $name; break } catch { $sp = $null } }
-    if (-not $sp) { throw "$($pick -join ', ') is busy. Press Disconnect in Betaflight Configurator (the app can stay open), then retry." }
-}# Read until the line has been quiet for $idleMs
+    $why = @(); $detail = ''
+    foreach ($name in $pick) { try { $sp = Open-Port $name; $Port = $name; break } catch { $sp = $null; $why += Port-Why $_.Exception; $detail = $_.Exception.Message } }
+    if (-not $sp) { Open-Failed $pick $why $detail }
+}
+# Read until the line has been quiet for $idleMs
 function Read-Reply([int]$idleMs = 600, [int]$maxMs = 30000) {
     $sb = New-Object System.Text.StringBuilder
     $total = [Diagnostics.Stopwatch]::StartNew()
@@ -79,7 +120,22 @@ try {
     $sp.DiscardInBuffer()
     $sp.Write('#')
     $banner = Read-Reply
-    if ($banner -notmatch 'CLI') { throw "No CLI answer on $Port. Close Betaflight Configurator if it is open, then retry." }
+    for ($try = 1; $banner -notmatch 'CLI' -and $try -le 3; $try++) {
+        # A session cut off by the cable leaves a drone that stays powered (battery in) in command
+        # mode: it only echoes the '#', and it stays so until it is powered off. Clear whatever
+        # half line it holds (backspaces) and ask for a fresh prompt (Ctrl-L): nothing is run.
+        $sp.Write(([string][char]127) * 260 + [char]12)
+        $again = Read-Reply
+        if ($again -match '#\s*$') {
+            # a motor run cut off the same way would still be turning: stop it
+            $sp.WriteLine('motor 255 1000'); [void](Read-Reply)
+            $banner = 'CLI (already in command mode)'; break
+        }
+        # or it is still starting up: ask again
+        Start-Sleep -Milliseconds 1000
+        $sp.Write('#'); $banner = Read-Reply
+    }
+    if ($banner -notmatch 'CLI') { throw "No CLI answer on $Port." }
 
     # the drone must be the one bound in the console: its id is read before anything is sent
     if ($RequireId) {

@@ -65,6 +65,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.7 | set controls split in two: set rates (rates, PID level, OSD, sound) and set throttle (the throttle curve only) |
 | 2.8 | throttle softer / stiffer: smoother or punchier regular flight, lift-off kept at 30-45 on the stick, both curve numbers may move |
 | 2.8.1 | throttle softer / stiffer: no step moves lift-off more than 5 on the stick |
+| 2.8.2 | linking: ports Windows remembers from unplugged drones are skipped (they caused a false "port busy, close Betaflight"), open failures say the real cause, a drone left in command mode by a cut cable is taken back |
 ## What the health check reads
 
 Sensors present, accelerometer calibrated, processor load, sensor bus errors, battery cells and volts per cell, radio link, each ESC answering (motors at rest), and the reasons Betaflight would refuse to arm. Everything healthy is packed into two lines; each problem gets one line.
@@ -118,4 +119,4 @@ No USB and no drone needed. It replaces the serial side with a simulated Betafli
 
 ## Requirements
 
-Windows 10 or 11 with Windows PowerShell 5.1 (built in). Tested against Betaflight 4.5.0. The drone must be the only serial port on the PC.
+Windows 10 or 11 with Windows PowerShell 5.1 (built in). Tested against Betaflight 4.5.0. Bluetooth and built-in serial ports are ignored, and so are ports Windows still lists for drones that are no longer plugged in. When a port will not open, the console says why: held by another program (named when it is a known drone tool), USB not working (cable or contact), or no drone at all; it also names a drone in firmware-flashing (DFU) mode and a USB device Windows could not start. A drone left in command mode by a session the cable cut off (it stays so while its battery is in) is taken back without a power cycle, and a motor run cut off that way is stopped.
