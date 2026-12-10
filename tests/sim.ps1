@@ -274,50 +274,50 @@ $script:fc.rates.thr_mid = '45'; $script:fc.rates.thr_expo = '40'; $script:fc.ot
 $o = Line "$($C.bind) CRV"; $o = Line $C.fix_all
 Check 'and it is what a drone with the old tool''s curve gets, not the builder''s' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '78' -and -not $o.Contains((T 'kv_thr_back')))
 
-# ---------------------------------------------------------------- throttle softer / sharper
-# the curve in the type's profile moves, by thr_expo only. One hung from the top (thr_mid 100)
-# gets softer with less expo
+# ---------------------------------------------------------------- throttle softer / stiffer
+# softer = smoother regular flight: less punch (the most power 10 % of stick adds between lift-off
+# and cruise), with lift-off kept between 30 and 45 % of the stick. Both curve numbers may move.
+# The firmware's own table is the yardstick, so that is checked first.
+Check 'the throttle table is the firmware''s' (((Thr-Table 100 100) -join ' ') -eq '0 271 488 657 784 875 936 973 992 999 1000' -and ((Thr-Table 45 40) -join ' ') -eq '0 156 270 354 420 480 543 620 716 837 1000' -and ((Thr-Table 50 0) -join ' ') -eq '0 100 200 300 400 500 600 700 800 900 1000')
+function Punch([int]$m, [int]$e) { return (Thr-Shape (Thr-Table $m $e))[0] }
+function LiftAt([int]$m, [int]$e) { return (Thr-Stick (Thr-Table $m $e) $thrLift) }
+function Curve { return "$(Val 'thr_mid')/$(Val 'thr_expo')" }
 $o = Line $C.thr_softer
-Check 'throttle softer on a top-hung curve takes 10 off the expo and keeps thr_mid' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '68' -and $o.Contains('100 / 78 -> 100 / 68') -and -not $o.Contains((T 'yn')))
-Check 'the new curve is in the type''s profile, both values' ((Preset 'CRV') -match 'set thr_expo = 68' -and (Preset 'CRV') -match 'set thr_mid = 100' -and -not ((Preset 'CRV') -match 'set thr_expo = 78'))
+Check 'throttle softer picks a smoother curve, both numbers, and writes it with no question' ((Curve) -eq '97/55' -and $o.Contains('100 / 78 -> 97 / 55') -and -not $o.Contains((T 'yn')))
+Check 'a full step less punch, lift-off moved up into 30..45 % of the stick' ((Punch 97 55) -le (Punch 100 78) - 10 -and (LiftAt 97 55) -ge 30 -and (LiftAt 97 55) -gt (LiftAt 100 78))
+Check 'the new curve is in the type''s profile, both values' ((Preset 'CRV') -match 'set thr_expo = 55' -and (Preset 'CRV') -match 'set thr_mid = 97' -and -not ((Preset 'CRV') -match 'set thr_expo = 78'))
 $o = Line $C.thr_sharper
-Check 'throttle sharper undoes it' ((Val 'thr_expo') -eq '78' -and (Preset 'CRV') -match 'set thr_expo = 78')
+Check 'throttle stiffer goes back the other way: more punch, lift-off lower' ((Curve) -eq '99/58' -and (Punch 99 58) -gt (Punch 97 55) -and (LiftAt 99 58) -lt (LiftAt 97 55) -and (Preset 'CRV') -match 'set thr_expo = 58')
+$m1, $e1 = Thr-Next 99 58 1 1; $m2, $e2 = Thr-Next $m1 $e1 1 1
 $o = Line (Again $C.thr_softer 2)
-Check 'the word said twice is two steps at once' ((Val 'thr_expo') -eq '58' -and $o.Contains('100 / 78 -> 100 / 58'))
-$o = Line (Again $C.thr_sharper 3)
-Check 'and three times is three' ((Val 'thr_expo') -eq '88')
-$o = Line (Again $C.thr_sharper 2); $before = $script:saves; $o = Line $C.thr_sharper
-Check 'the curve stops at the limit and nothing more is written' ((Val 'thr_expo') -eq '100' -and $script:saves -eq $before -and $o.Contains((T 'n_limit' (T 'kv_thr'))))
+Check 'the word said twice is two steps at once' ((Curve) -eq "$m2/$e2" -and $o.Contains("99 / 58 -> $m2 / $e2"))
+$o = Line (Again $C.thr_softer 10)
+$lad = Thr-Ladder; $smooth = @($lad | Where-Object { $_[3] -ge 300 } | ForEach-Object { $_[2] } | Measure-Object -Minimum).Minimum
+Check 'softer ends on a curve within half a step of the smoothest there is, lift-off in 30..45' ((Punch (Val 'thr_mid') (Val 'thr_expo')) -lt $smooth + 5 -and (LiftAt (Val 'thr_mid') (Val 'thr_expo')) -ge 30 -and (LiftAt (Val 'thr_mid') (Val 'thr_expo')) -le 45)
+$before = $script:saves; $at = Curve; $o = Line $C.thr_softer
+Check 'and then says so and writes nothing' ($script:saves -eq $before -and (Curve) -eq $at -and $o.Contains((T 'n_limit' (T 'kv_thr'))))
+$m0, $e0 = $at -split '/'; $o = Line $C.thr_sharper
+Check 'from the smoothest point stiffer goes back: more punch, lift-off not higher' ((Punch (Val 'thr_mid') (Val 'thr_expo')) -ge (Punch $m0 $e0) + 5 -and (LiftAt (Val 'thr_mid') (Val 'thr_expo')) -le (LiftAt $m0 $e0) + 1)
 $script:fc = New-FC 'ffff11110000222233334444' 'CRV20'
+Set-Content (Join-Path $data 'presets\CRV.txt') -Encoding utf8 -Value @('# with its own throttle curve', 'set roll_srate = 25', 'set thr_mid = 100', 'set thr_expo = 78')
 $script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '60'; $script:fc.otherThr = @('100', '100')
 $o = Line "$($C.bind) CRV"; $o = Line $C.thr_softer
-Check 'the profile''s curve is the starting point, not what this drone happens to hold' ((Val 'thr_expo') -eq '90' -and $o.Contains('100 / 60 -> 100 / 90'))
-# softer means softer at lift-off AND in flight: it stops where the stick travel between the two
-# is widest. The firmware's own table is the yardstick, so that is checked first.
-Check 'the throttle table is the firmware''s' (((Thr-Table 100 100) -join ' ') -eq '0 271 488 657 784 875 936 973 992 999 1000' -and ((Thr-Table 45 40) -join ' ') -eq '0 156 270 354 420 480 543 620 716 837 1000' -and ((Thr-Table 50 0) -join ' ') -eq '0 100 200 300 400 500 600 700 800 900 1000')
-$widest = Thr-Softest 100
-$o = Line (Again $C.thr_softer 10)
-Check 'softer stops where lift-off to cruise has the most stick travel' ((Val 'thr_expo') -eq "$widest" -and $widest -gt 20 -and $widest -lt 60 -and (Thr-Travel 100 $widest) -gt (Thr-Travel 100 100) + 10 -and (Thr-Travel 100 $widest) -ge (Thr-Travel 100 0))
-$before = $script:saves; $o = Line $C.thr_softer
-Check 'and then says so and writes nothing' ($script:saves -eq $before -and $o.Contains((T 'n_limit' (T 'kv_thr'))))
-$o = Line $C.thr_sharper
-Check 'from the softest point sharper goes back the way it came' ((Val 'thr_expo') -eq "$($widest + 10)")
-# a type with no curve in its profile starts from the drone's own; a curve bent around the
-# middle gets softer with MORE expo
+Check 'the profile''s curve is the starting point, not what this drone happens to hold' ((Curve) -eq '97/55' -and $o.Contains('100 / 60 -> 97 / 55'))
+# a type with no curve in its profile starts from the drone's own
 $script:fc = New-FC 'aaaa22220000222233334444' 'MID20'
 Set-Content (Join-Path $data 'presets\MID.txt') -Encoding utf8 -Value @('# rates only', 'set roll_srate = 25')
 $script:fc.rates.thr_mid = '50'; $script:fc.rates.thr_expo = '20'
 $o = Line "$($C.bind) MID"; $o = Line $C.thr_softer
-Check 'a curve bent around the middle gets softer with more expo' ((Val 'thr_mid') -eq '50' -and (Val 'thr_expo') -eq '30' -and (Val 'roll_srate') -eq '15')
-Check 'a profile that had no curve now names both values' ((Preset 'MID') -match 'set thr_mid = 50' -and (Preset 'MID') -match 'set thr_expo = 30')
+Check 'a type with no curve saved starts from the drone''s own' ((Curve) -eq '87/15' -and $o.Contains('50 / 20 -> 87 / 15') -and (Val 'roll_srate') -eq '15')
+Check 'a profile that had no curve now names both values' ((Preset 'MID') -match 'set thr_mid = 87' -and (Preset 'MID') -match 'set thr_expo = 15')
 $o = Line (Again $C.thr_softer 10)
-$e = [int](Val 'thr_expo')
-Check 'and softer never leaves a dead part between lift-off and cruise' ($e -gt 40 -and -not (Thr-Dead 50 $e) -and (Thr-Dead 50 ($e + 1)))
+$sh = Thr-Shape (Thr-Table (Val 'thr_mid') (Val 'thr_expo'))
+Check 'and softer never leaves a nearly dead part, nor a part far punchier than the rest' ($sh[1] -ge 30 -and 5 * $sh[1] -ge 2 * $sh[0])
 $script:fc = New-FC 'bbbb22220000222233334444' 'OLD20'
 Set-Content (Join-Path $data 'presets\OLD.txt') -Encoding utf8 -Value @('# rates only', 'set roll_srate = 25')
 $script:fc.rates.thr_mid = '45'; $script:fc.rates.thr_expo = '40'; $script:fc.otherThr = @('100', '100')
 $o = Line "$($C.bind) OLD"; $o = Line $C.thr_softer
-Check 'a drone with the old tool''s curve starts from what its other rate profiles hold' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '90' -and $o.Contains('45 / 40 -> 100 / 90'))
+Check 'a drone with the old tool''s curve starts from what its other rate profiles hold' ((Curve) -eq '60/39' -and $o.Contains('45 / 40 -> 60 / 39'))
 
 # ---------------------------------------------------------------- set sticks on / off
 $script:fc = New-FC 'dddd22220000222233334444' 'STK20'
@@ -427,23 +427,23 @@ $o = Line "$($C.bind) DIF"; $before = $script:saves; $o = Line $C.diff
 Check 'status -diff on an untouched drone: every value, nothing marked, nothing written' ((Has $o 'r_diff') -and $o.Contains('70 / 150') -and $o.Contains(((T 'df_same_bar') -f 'DIF aaaa4444', '').Substring(0, 24)) -and -not $o.Contains('=> ') -and $script:saves -eq $before)
 $o = Line $C.fix_all; $o = Line (Again $C.thr_softer 2); $o = Line $C.pid_stiffer @('y'); $o = Line $C.diff
 Check 'a changed value is marked and shown old -> new' ($o.Contains('=> ') -and ($o -match '70 / 150 \S+\s+->\s+50 / 220') -and $o.Contains(((T 'df_bar') -f 'DIF aaaa4444', 4, 0, '').Substring(0, 30)))
-Check 'steps are said in words: 2 x softer, 1 x stiffer' ($o.Contains((T 'df_times' 2 (T 'w_softer').ToLower())) -and $o.Contains((T 'df_times' 1 (T 'w_stiffer').ToLower())) -and ($o -match '100 / 100\s+->\s+100 / 80'))
+Check 'steps are said in words: 2 x softer, 1 x stiffer' ($o.Contains((T 'df_times' 2 (T 'w_softer').ToLower())) -and $o.Contains((T 'df_times' 1 (T 'w_stiffer').ToLower())) -and ($o -match '100 / 100\s+->\s+99 / 25'))
 $before = $script:saves; $o = Line $C.restore @('n')
 Check 'restore lists what it will put back and asks first' ($o.Contains('50 / 220') -and (Has $o 'q_apply') -and $script:saves -eq $before -and (Val 'roll_srate') -eq '22')
 $o = Line $C.restore @('y')
 Check 'restore puts the drone back as it arrived' ((Val 'roll_rc_rate') -eq '7' -and (Val 'roll_srate') -eq '15' -and (Val 'thr_expo') -eq '100' -and (Val 'p_roll') -eq '65' -and (Val 'd_pitch') -eq '65' -and $o.Contains(((T 'b_restored') -f 'DIF aaaa4444', '').Substring(0, 24)))
-Check 'and leaves the profile alone' ((Preset 'DIF') -match 'set thr_expo = 80' -and (Preset 'DIF') -match '# stiffness: 1')
+Check 'and leaves the profile alone' ((Preset 'DIF') -match 'set thr_mid = 99' -and (Preset 'DIF') -match 'set thr_expo = 25' -and (Preset 'DIF') -match '# stiffness: 1')
 $before = $script:saves; $o = Line $C.restore @('y')
 Check 'a second restore has nothing to do' ((Has $o 'n_restore_same') -and $script:saves -eq $before)
 [IO.File]::Delete((Join-Path $data 'quads\orig_aaaa4444.txt'))
 $o = Line $C.fix_all; $o = Line $C.diff
-Check 'a drone bound by an older version is compared with its saved before listing' ($o.Contains('=> ') -and ($o -match '100 / 100\s+->\s+100 / 80') -and -not $o.Contains('50 / 220'))
+Check 'a drone bound by an older version is compared with its saved before listing' ($o.Contains('=> ') -and ($o -match '100 / 100\s+->\s+99 / 25') -and -not $o.Contains('50 / 220'))
 
 # ---------------------------------------------------------------- status -p NAME: a saved profile, no drone
 $n0 = $script:sent.Count; $o = Line "$($C.prof) dif"
-Check 'status -p NAME shows what the profile holds without touching USB' ($script:sent.Count -eq $n0 -and $o.Contains((T 'r_profile' 'DIF')) -and $o.Contains('50 / 220') -and $o.Contains('100 / 80') -and $o.Contains('+1') -and -not $o.Contains('=> '))
+Check 'status -p NAME shows what the profile holds without touching USB' ($script:sent.Count -eq $n0 -and $o.Contains((T 'r_profile' 'DIF')) -and $o.Contains('50 / 220') -and $o.Contains('99 / 25') -and $o.Contains('+1') -and -not $o.Contains('=> '))
 $o = Line "$($C.prof) DIF -diff"
-Check 'with -diff it is set against the standard and what differs is marked' ($script:sent.Count -eq $n0 -and $o.Contains('=> ') -and ($o -match '->\s+100 / 80') -and $o.Contains(((T 'pf_diff_bar') -f 'DIF', 0, 0).Substring(0, 12)))
+Check 'with -diff it is set against the standard and what differs is marked' ($script:sent.Count -eq $n0 -and $o.Contains('=> ') -and ($o -match '->\s+99 / 25') -and $o.Contains(((T 'pf_diff_bar') -f 'DIF', 0, 0).Substring(0, 12)))
 $o = Line "$($C.prof) NOSUCH"
 Check 'a name with no profile is said so' ($o.Contains((T 'f_nopreset' 'NOSUCH')) -and $script:sent.Count -eq $n0)
 
@@ -492,8 +492,9 @@ Check 'after binding the new drone everything works on it' ($o.Contains('1210') 
 $n0 = $script:sent.Count; $s0 = $script:saves
 $o = Line "$($C.ptune) dif $($C.roll_more)"
 Check 'set -p NAME roll more steps the profile, no drone touched' ((Preset 'DIF') -match 'set roll_rc_rate = 6' -and (Preset 'DIF') -match 'set roll_srate = 25' -and $o.Contains('50 -> 60') -and $script:sent.Count -eq $n0 -and $script:saves -eq $s0)
+Thr-Band 'NOSUCH'; $m2, $e2 = Thr-Next 99 25 1 2
 $o = Line "$($C.ptune) DIF $(Again $C.thr_softer 2)"
-Check 'throttle softer twice on the profile''s own curve' ((Preset 'DIF') -match 'set thr_expo = 60' -and $o.Contains('100 / 80 -> 100 / 60') -and $script:sent.Count -eq $n0)
+Check 'throttle softer twice on the profile''s own curve' ((Preset 'DIF') -match "set thr_mid = $m2" -and (Preset 'DIF') -match "set thr_expo = $e2" -and $o.Contains("99 / 25 -> $m2 / $e2") -and $script:sent.Count -eq $n0)
 $o = Line "$($C.ptune) DIF $($C.pid_stiffer)" @('y')
 Check 'pid stiffer moves the profile''s level, after asking' ((Preset 'DIF') -match '# stiffness: 2' -and (Has $o 'w_risky') -and $script:sent.Count -eq $n0)
 $o = Line "$($C.ptune) TWO $($C.thr_softer)"
@@ -534,7 +535,7 @@ Check 'with no name it asks which, and creates nothing' ((Has $o 'f_which') -and
 
 # ---------------------------------------------------------------- set liftoff N: throttle softer / stiffer around the type's own lift-off
 Thr-Band 'NOSUCH'
-Check 'a type with no lift-off number keeps the built-in band' ($thrLift -eq 500 -and $thrCruise -eq 850 -and (Thr-Softest 100) -eq $widest)
+Check 'a type with no lift-off number keeps the built-in band' ($thrLift -eq 500 -and $thrCruise -eq 850)
 Set-Content (Join-Path $data 'presets\LOW.txt') -Encoding utf8 -Value @('# a low-hover type', 'set roll_srate = 25', 'set thr_mid = 12', 'set thr_expo = 82')
 $n0 = $script:sent.Count; $script:cur = $null
 $o = Line "$($C.liftoff) 35 $popt LOW"
@@ -550,14 +551,15 @@ Thr-Band 'LOW'
 Check 'the band follows the lift-off: 1.7 x, at most 70 % of the way to full' ($thrLift -eq 220 -and $thrCruise -eq 374)
 Thr-Band 'NOSUCH'
 $o = Line $C.thr_softer
-Check 'throttle softer then widens the stick travel around that lift-off' ((Val 'thr_expo') -eq '72' -and $o.Contains('12 / 82 -> 12 / 72') -and (Preset 'LOW') -match 'set thr_expo = 72')
+Check 'throttle softer then measures punch around that lift-off' ((Curve) -eq '17/90' -and $o.Contains('12 / 82 -> 17 / 90') -and (Preset 'LOW') -match 'set thr_expo = 90')
 $o = Line $C.thr_sharper
-Check 'stiffer undoes it' ((Val 'thr_expo') -eq '82' -and (Preset 'LOW') -match 'set thr_expo = 82')
+Check 'stiffer goes back the other way' ((Punch (Val 'thr_mid') (Val 'thr_expo')) -gt (Punch 17 90) -and (LiftAt (Val 'thr_mid') (Val 'thr_expo')) -le (LiftAt 17 90) + 1)
+Set-Content (Join-Path $data 'presets\LOW.txt') -Encoding utf8 -Value @('# a low-hover type', '# liftoff: 22', 'set roll_srate = 25', 'set thr_mid = 12', 'set thr_expo = 82')
 $n0 = $script:sent.Count; $o = Line "$($C.thr_softer) $popt LOW"
-Check 'the offline -p path uses the lift-off too' ((Preset 'LOW') -match 'set thr_expo = 72' -and $o.Contains('12 / 82 -> 12 / 72') -and $script:sent.Count -eq $n0)
+Check 'the offline -p path uses the lift-off too' ((Preset 'LOW') -match 'set thr_expo = 90' -and $o.Contains('12 / 82 -> 17 / 90') -and $script:sent.Count -eq $n0)
 $o = Line (Again $C.thr_softer 3)
-$own = Thr-Softest 12; Thr-Band 'NOSUCH'; $builtin = Thr-Softest 12
-Check 'and it stops at the widest point for that lift-off, not the built-in one' ((Val 'thr_expo') -eq '60' -and $o.Contains('12 / 82 -> 12 / 60') -and $own -eq 60 -and $builtin -eq 1)
+Thr-Band 'NOSUCH'; $builtin = (Thr-Next 12 82 1 4) -join '/'
+Check 'and it ends where that lift-off is smoothest, not where the built-in band would' ((Curve) -eq '17/70' -and (Preset 'LOW') -match 'set thr_mid = 17' -and $builtin -ne '17/70')
 $o = Line "$($C.prof) LOW"
 Check 'status -p shows the lift-off power' ($o.Contains((T 'kv_liftoff')) -and $o.Contains((T 'v_power' 22)))
 Set-Content (Join-Path $data 'presets\NOC.txt') -Encoding utf8 -Value @('# no throttle curve', 'set roll_srate = 25')

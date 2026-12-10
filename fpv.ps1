@@ -48,7 +48,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.7'
+$VERSION = '2.8'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -1019,16 +1019,18 @@ function Do-Edit([string[]]$only = @()) {
     Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
 }
 # ---------------------------------------------------------------- throttle softer / sharper
-# "Softer" has one meaning (user, 2026-10-10): softer when the stick is worked at lift-off AND in
-# flight. Betaflight's throttle has no sensitivity setting of its own: how much power a small
-# stick movement adds is the steepness of the curve at that point. So the command measures, on
-# the same 11-point table the firmware builds, how much stick travel lies between lift-off power
-# and cruise power of a loaded quad, and moves thr_expo the way that widens it: down for a curve
-# hung from the top, up for one bent around the middle. It stops where that stretch is widest,
-# because past it lift-off would get softer only at the price of flight, and it never leaves a
-# nearly dead part inside the stretch. thr_mid is not moved: it decides where on the stick the
-# top of the power sits, and that stays the builder's. One step is 10 of expo, $times over.
-# The starting point is the profile's curve when it names one, otherwise the drone's own.
+# "Softer" means smoother regular flight (user, 2026-12-10: "less punch during regular flight...
+# the flight should be smooth, while my fingers give more positions physically"; when that and a
+# higher lift-off disagree, smooth flight wins). Betaflight's throttle has no sensitivity setting
+# of its own: how much power a small stick movement adds is the steepness of the curve there. So
+# on the same 11-point table the firmware builds, the command measures the PUNCH of a curve: the
+# most power any 10 % of stick adds between lift-off and cruise. Softer picks, among all curves
+# the firmware takes (thr_mid and thr_expo both free), one with about 1 % less punch per step;
+# stiffer one with about 1 % more. Only curves that put lift-off between 30 and 45 % of the stick
+# (the pilot's own range) and leave no nearly dead part in regular flight are chosen. Among equals
+# the one with lift-off nearest to where it is now. Full stick is always full power (the firmware
+# table ends at 1000), so what regular flight gains, the last part of the stick pays: the pilot
+# accepted that. The starting point is the profile's curve when it names one, else the drone's own.
 # The standard set still holds no throttle curve: a type gets one only through this command.
 $thrLift = 500; $thrCruise = 850   # of 1000: where a loaded 10-13 inch quad lifts off, and cruises
 # A type whose lift-off power is known (set liftoff) is measured around its own number instead:
@@ -1066,22 +1068,40 @@ function Thr-Power($tbl, [double]$stick) {
     $i = [Math]::Min(9, [Math]::Floor($stick / 10))
     return $tbl[$i] + ($tbl[$i + 1] - $tbl[$i]) * ($stick - 10 * $i) / 10
 }
-# Stick travel between lift-off and cruise power: the wider, the softer
-function Thr-Travel([int]$mid, [int]$expo) {
-    $tbl = Thr-Table $mid $expo
-    return (Thr-Stick $tbl $thrCruise) - (Thr-Stick $tbl $thrLift)
+# Regular flight on a table: @(punch, dullest) = the most and the least power (of 1000) any 10 %
+# of stick adds between lift-off and cruise. Dullest under 30 is a part that hardly answers.
+function Thr-Shape($tbl) {
+    $max = 0; $min = 1000
+    for ($i = 0; $i -lt 10; $i++) {
+        if ($tbl[$i + 1] -gt $thrLift -and $tbl[$i] -lt $thrCruise) { $r = $tbl[$i + 1] - $tbl[$i]; if ($r -gt $max) { $max = $r }; if ($r -lt $min) { $min = $r } }
+    }
+    return @($max, $min)
 }
-# True when some part of that stretch hardly answers the stick (under 3 % power per 10 % stick)
-function Thr-Dead([int]$mid, [int]$expo) {
-    $tbl = Thr-Table $mid $expo
-    for ($i = 0; $i -lt 10; $i++) { if ($tbl[$i + 1] -gt $thrLift -and $tbl[$i] -lt $thrCruise -and ($tbl[$i + 1] - $tbl[$i]) -lt 30) { return $true } }
-    return $false
-}
-# The expo that gives this thr_mid its widest stretch
-function Thr-Softest([int]$mid) {
-    $best = 0; $widest = -1.0
-    for ($e = 0; $e -le 100; $e++) { $trav = Thr-Travel $mid $e; if ($trav -gt $widest + 1e-9) { $widest = $trav; $best = $e } }
-    return $best
+# Every curve the commands may choose, for the current band: @(mid, expo, punch, lift-off stick x 10).
+# Lift-off 20 to 45 % of stick: softer keeps to 30 and up, stiffer may go below 30 so that it can
+# take a builder's low lift-off curve back. 101 x 101 curves, worked out once per band and kept.
+$thrLadders = @{}
+function Thr-Ladder {
+    $key = "$thrLift/$thrCruise"
+    if ($script:thrLadders.Contains($key)) { return ,$script:thrLadders[$key] }
+    $list = New-Object System.Collections.Generic.List[object]
+    $tbl = New-Object int[] 11
+    for ($m = 0; $m -le 100; $m++) {
+        for ($e = 0; $e -le 100; $e++) {
+            for ($i = 0; $i -le 10; $i++) {
+                $tmp = 10 * $i - $m; $y = 1
+                if ($tmp -gt 0) { $y = 100 - $m } elseif ($tmp -lt 0) { $y = $m }
+                $tbl[$i] = 10 * $m + [Math]::Truncate($tmp * (100 - $e + [Math]::Truncate($e * ($tmp * $tmp) / ($y * $y))) / 10)
+            }
+            $lift = Thr-Stick $tbl $thrLift
+            if ($lift -lt 20 -or $lift -gt 45) { continue }
+            $sh = Thr-Shape $tbl
+            if ($sh[1] -lt 30 -or 5 * $sh[1] -lt 2 * $sh[0]) { continue }
+            $list.Add(@($m, $e, $sh[0], [int][Math]::Round(10 * $lift)))
+        }
+    }
+    $script:thrLadders[$key] = $list
+    return ,$list
 }
 # throttle -m: the same editor on the two numbers of the throttle curve the drone holds now.
 # Written as typed; saved to the profile, both values go to every drone of the type.
@@ -1116,20 +1136,32 @@ function Do-ThrEdit {
     Write-Host ''
     Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
 }
-# The expo one throttle step away from $expo: $dir 1 softer, -1 stiffer, $times steps
+# The curve $times throttle steps away: $dir 1 softer, -1 stiffer. Returns @(mid, expo); the same
+# curve back means the end of the range. Each step aims at 1 % (10 of 1000) less or more punch.
 function Thr-Next([int]$mid, [int]$expo, [int]$dir, [int]$times) {
-    $best = Thr-Softest $mid
-    $step = 10 * [Math]::Max(1, $times)
-    if ($dir -gt 0) {
-        # softer: towards the widest stretch, never past it and never into a dead part
-        $new = $expo + [Math]::Sign($best - $expo) * [Math]::Min($step, [Math]::Abs($best - $expo))
-        while ($new -ne $expo -and (Thr-Dead $mid $new)) { $new -= [Math]::Sign($new - $expo) }
-    } else {
-        # stiffer: the other way, as far as expo goes
-        $away = [Math]::Sign($expo - $best); if ($away -eq 0) { $away = 1; if ($best -gt 50) { $away = -1 } }
-        $new = [Math]::Min(100, [Math]::Max(0, $expo + $away * $step))
+    $ladder = Thr-Ladder
+    for ($n = 0; $n -lt [Math]::Max(1, $times); $n++) {
+        $tbl = Thr-Table $mid $expo
+        $p0 = (Thr-Shape $tbl)[0]; $lift0 = 10 * (Thr-Stick $tbl $thrLift)
+        # at least half a step on. Then nearest to one full step on AND to lift-off 2.5 % of stick
+        # higher (softer) or lower (stiffer), 1 of punch weighed as 1 % of stick; then the least
+        # change to the two numbers. Stiffer never lifts off higher.
+        $goal = $p0 - 10 * $dir
+        $floor = 300; if ($dir -lt 0) { $floor = 200 }
+        $aim = [Math]::Min(450, [Math]::Max($floor, $lift0 + 25 * $dir))
+        $pick = $null; $score = $null
+        foreach ($c in $ladder) {
+            if ($dir * ($p0 - $c[2]) -lt 5 -or $c[3] -lt $floor) { continue }
+            if ($dir -lt 0 -and $c[3] -gt $lift0 + 10) { continue }
+            $s = @(([Math]::Abs($c[2] - $goal) + [Math]::Abs($c[3] - $aim) / 10), ([Math]::Abs($c[0] - $mid) + [Math]::Abs($c[1] - $expo)), 0)
+            $better = $null -eq $score
+            for ($k = 0; -not $better -and $k -lt 3; $k++) { if ($s[$k] -lt $score[$k]) { $better = $true } elseif ($s[$k] -gt $score[$k]) { break } }
+            if ($better) { $pick = $c; $score = $s }
+        }
+        if ($null -eq $pick) { break }
+        $mid = $pick[0]; $expo = $pick[1]
     }
-    return $new
+    return @($mid, $expo)
 }
 function Do-Throttle([int]$dir, [int]$times) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -1156,14 +1188,14 @@ function Do-Throttle([int]$dir, [int]$times) {
         $mid, $expo = $d.otherThr[0] -split '/' | ForEach-Object { [int]$_ }
     }
     Thr-Band $name
-    $new = Thr-Next $mid $expo $dir $times
+    $nm, $ne = Thr-Next $mid $expo $dir $times
 
-    if ($new -eq $expo) { Note (T 'n_limit' (T 'kv_thr')); return }
-    Kv (T 'kv_thr') "$has -> $mid / $new"
+    if ($nm -eq $mid -and $ne -eq $expo) { Note (T 'n_limit' (T 'kv_thr')); return }
+    Kv (T 'kv_thr') "$has -> $nm / $ne"
 
-    # no question, as with the axes: the opposite word undoes it. Always both values, so the
+    # no question, as with the axes: the opposite word goes back. Always both values, so the
     # profile's curve is complete on its own.
-    $plan = [ordered]@{ thr_mid = $mid; thr_expo = $new }
+    $plan = [ordered]@{ thr_mid = $nm; thr_expo = $ne }
     $script:cur = @{ id = $id; name = $name; craft = $d.craft }
     if (-not (Write-And-Verify $name $id $plan @())) {
         Log "$name $id throttle NOT CONFIRMED"
@@ -1250,10 +1282,10 @@ function Do-ProfileTune([string]$name, [string]$what) {
         if ($null -eq $own['thr_mid'] -or $null -eq $own['thr_expo']) { Fail (T 'f_pnothr'); return }
         $mid = [int]$own['thr_mid']; $expo = [int]$own['thr_expo']
         Thr-Band $name
-        $new = Thr-Next $mid $expo $dir $times
-        if ($new -eq $expo) { Note (T 'n_limit' (T 'kv_thr')); return }
-        Kv (T 'kv_thr') "$mid / $expo -> $mid / $new"
-        $plan['thr_mid'] = $mid; $plan['thr_expo'] = $new
+        $nm, $ne = Thr-Next $mid $expo $dir $times
+        if ($nm -eq $mid -and $ne -eq $expo) { Note (T 'n_limit' (T 'kv_thr')); return }
+        Kv (T 'kv_thr') "$mid / $expo -> $nm / $ne"
+        $plan['thr_mid'] = $nm; $plan['thr_expo'] = $ne
     }
     else {
         $axes = @(); foreach ($a in 'yaw', 'pitch', 'roll') { if ($low -match $script:STR["rx_$a"]) { $axes += $a } }
@@ -1527,12 +1559,20 @@ function Diff-Rows {
 }
 # In words, where the change is a whole number of the tool's own steps: "2 x softer"
 function Diff-Steps($row, $orig, $now) {
-    if ($row.kind -eq 'thr' -and "$($orig['thr_mid'])" -eq "$($now['thr_mid'])") {
-        $from = [int]$orig['thr_expo']; $to = [int]$now['thr_expo']; $gap = [Math]::Abs($to - $from)
-        if ($gap -gt 0 -and $gap % 10 -eq 0) {
-            $best = Thr-Softest ([int]$now['thr_mid'])
-            $word = (T 'w_stiffer'); if ([Math]::Abs($to - $best) -lt [Math]::Abs($from - $best)) { $word = (T 'w_softer') }
-            return (T 'df_times' ($gap / 10) $word.ToLower())
+    if ($row.kind -eq 'thr' -and $null -ne $orig['thr_mid'] -and $null -ne $now['thr_mid']) {
+        # walk the tool's own steps from the arrival curve; a match within 10 steps is said in words
+        $to = "$($now['thr_mid'])/$($now['thr_expo'])"
+        foreach ($dir in 1, -1) {
+            $m = [int]$orig['thr_mid']; $e = [int]$orig['thr_expo']
+            for ($n = 1; $n -le 10; $n++) {
+                $nm, $ne = Thr-Next $m $e $dir 1
+                if ($nm -eq $m -and $ne -eq $e) { break }
+                $m = $nm; $e = $ne
+                if ("$m/$e" -eq $to) {
+                    $word = (T 'w_softer'); if ($dir -lt 0) { $word = (T 'w_stiffer') }
+                    return (T 'df_times' $n $word.ToLower())
+                }
+            }
         }
     }
     if ($row.kind -eq 'pid') {
