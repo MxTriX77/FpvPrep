@@ -48,7 +48,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.8'
+$VERSION = '2.8.1'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -1145,14 +1145,17 @@ function Thr-Next([int]$mid, [int]$expo, [int]$dir, [int]$times) {
         $p0 = (Thr-Shape $tbl)[0]; $lift0 = 10 * (Thr-Stick $tbl $thrLift)
         # at least half a step on. Then nearest to one full step on AND to lift-off 2.5 % of stick
         # higher (softer) or lower (stiffer), 1 of punch weighed as 1 % of stick; then the least
-        # change to the two numbers. Stiffer never lifts off higher.
+        # change to the two numbers. Stiffer never lifts off higher. No step moves lift-off more
+        # than 5 % of stick (user, 2026-12-10, after stiffer twice jumped from 42 to 20); a curve
+        # outside the range is counted from the range's nearer end.
         $goal = $p0 - 10 * $dir
         $floor = 300; if ($dir -lt 0) { $floor = 200 }
         $aim = [Math]::Min(450, [Math]::Max($floor, $lift0 + 25 * $dir))
+        $from = [Math]::Min(450, [Math]::Max($floor, $lift0))
         $pick = $null; $score = $null
         foreach ($c in $ladder) {
-            if ($dir * ($p0 - $c[2]) -lt 5 -or $c[3] -lt $floor) { continue }
-            if ($dir -lt 0 -and $c[3] -gt $lift0 + 10) { continue }
+            if ($dir * ($p0 - $c[2]) -lt 5 -or $c[3] -lt $floor -or [Math]::Abs($c[3] - $from) -gt 50) { continue }
+            if ($dir -lt 0 -and ($c[3] -gt $lift0 + 10 -or $c[2] -gt $p0 + 20)) { continue }   # stiffer: at most two steps of punch at once
             $s = @(([Math]::Abs($c[2] - $goal) + [Math]::Abs($c[3] - $aim) / 10), ([Math]::Abs($c[0] - $mid) + [Math]::Abs($c[1] - $expo)), 0)
             $better = $null -eq $score
             for ($k = 0; -not $better -and $k -lt 3; $k++) { if ($s[$k] -lt $score[$k]) { $better = $true } elseif ($s[$k] -gt $score[$k]) { break } }
