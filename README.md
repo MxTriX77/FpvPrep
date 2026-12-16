@@ -15,6 +15,7 @@ Double-click `FPV.cmd`. Keep Betaflight Configurator closed or disconnected: onl
 | `bind -ls` | Choose the quad name from the saved profiles, right on the command line: up/down, typing narrows the list, Enter binds, Esc leaves. |
 | `status` | The drone's current rates, a health check, and a green / yellow / red verdict. Writes nothing. |
 | `motors`, `motors -N` | All motors together at idle speed (4 on a quad, 8 on an over/under octo, whose two layers are compared each on its own), for about 1 second or N seconds (up to 10). It runs the same with props on or off. With props on, keep hands and the USB cable clear: if the cable comes out mid-run the stop command cannot reach the drone, and only the battery plug stops the motors. |
+| `motors -q`, `motors N -q` | One motor at a time, slower than the normal run (CLI motor value 1025 against 1050), 2 seconds each or N seconds, to see which way each turns. On a quad X each motor is shown with its place and the way it should turn seen from above, read from the drone itself (props in or props out). Other frames, such as an over/under octo, get motor numbers only. A motor that does not start this slow is a remark, not a fault: big motors may need more. |
 | `set rates` (or `rates`; the older `set controls` means the same) | Writes the type's saved stick settings (`presets\NAME.txt`), its stiffness level and its OSD and sound choices into the drone, always in full, then reads back to confirm. The throttle curve is not touched: that is `set throttle`. A type with no file of its own gets the standard set for heavy quads (`presets\_default.txt`). |
 | `set throttle` | Writes only the type's saved throttle curve (`thr_mid`, `thr_expo`) and reads back. If the profile has no curve, the drone keeps its own and nothing is written. `set throttle -m` opens the throttle editor, like `throttle -m`. |
 | `set rates -m` | Opens a full-screen editor on the rates the drone holds now (roll, pitch, yaw: near centre, full stick, expo). Up/down move, digits type, left/right step a value or choose where to write: this drone only, or this drone and the type's profile. Enter writes and closes, Esc cancels. |
@@ -66,6 +67,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.8 | throttle softer / stiffer: smoother or punchier regular flight, lift-off kept at 30-45 on the stick, both curve numbers may move |
 | 2.8.1 | throttle softer / stiffer: no step moves lift-off more than 5 on the stick |
 | 2.8.2 | linking: ports Windows remembers from unplugged drones are skipped (they caused a false "port busy, close Betaflight"), open failures say the real cause, a drone left in command mode by a cut cable is taken back |
+| 2.9 | motors -q: one motor at a time, slow, with where it sits and which way it should turn |
 ## What the health check reads
 
 Sensors present, accelerometer calibrated, processor load, sensor bus errors, battery cells and volts per cell, radio link, each ESC answering (motors at rest), and the reasons Betaflight would refuse to arm. Everything healthy is packed into two lines; each problem gets one line.

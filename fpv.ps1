@@ -48,7 +48,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.8.2'
+$VERSION = '2.9'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -280,6 +280,8 @@ function Read-Drone([switch]$AfterReboot, [switch]$Health) {
         id    = ([regex]::Match($diff, 'mcu_id (\w{8})')).Groups[1].Value
         craft = ([regex]::Match($diff, 'craft_name = (\S+)')).Groups[1].Value
         fw    = ([regex]::Match($diff, 'Betaflight / \S+ \(\S+\) (\S+)')).Groups[1].Value
+        # frame type; diff lists it only when it is not the firmware default, quad X
+        mixer = $(if ($diff -match '(?m)^\s*mixer (\w+)') { $Matches[1] } else { 'QUADX' })
     }
 }
 
@@ -483,6 +485,54 @@ function Motor-Check([int]$secs = 1, [switch]$AfterReboot) {
     return $sev
 }
 
+# Quiet run: one motor at a time, $secs each, at about half the idle of the normal run, so the
+# pilot can see which way each one turns. On a quad X the screen says where each motor sits and
+# which way it should turn, from the drone's own yaw_motors_reversed (off = props in: 1 and 4
+# clockwise, 2 and 3 counter-clockwise, seen from above; on = all the other way). Other frames get
+# numbers only. A motor that does not start this slow is only a remark: big motors may need more.
+$script:MOTOR_SLOW = 1025   # CLI motor value: 1000 stop, 2000 full; the normal run is 1050
+function Motor-Quiet([int]$secs = 2) {
+    $secs = [Math]::Min(10, [Math]::Max(1, $secs))
+    $mx = "$($script:cur.mixer)"; if (-not $mx) { $mx = 'QUADX' }
+    $count = 4; if ($mx -match '^OCTO') { $count = 8 } elseif ($mx -match '^(HEX|Y6)') { $count = 6 }
+    Step (T 'm_qstep' $count $secs)
+    $reads = [Math]::Max(1, [int][Math]::Round($secs / 0.75))
+    $cmds = @()
+    for ($i = 0; $i -lt $count; $i++) {
+        $cmds += "motor $i $($script:MOTOR_SLOW)"; for ($r = 0; $r -lt $reads; $r++) { $cmds += 'dshot_telemetry_info' }; $cmds += "motor $i 1000"
+    }
+    $cmds += 'motor 255 1000'
+    $out = Talk $cmds
+    # each motor's own stretch of the reply, from its start command to the next
+    $marks = @([regex]::Matches($out, "(?m)^#?\s*motor (\d) $($script:MOTOR_SLOW)\s*$"))
+    if ($marks.Count -lt $count) { Fail (T 'm_noread'); $script:motorLog = 'motors quiet: no readout'; return 1 }
+    $stopped = $out -match 'all motors: 0'
+    $rows = @(); $dead = @()
+    for ($i = 0; $i -lt $count; $i++) {
+        $end = $out.Length; if ($i + 1 -lt $marks.Count) { $end = $marks[$i + 1].Index }
+        $part = $out.Substring($marks[$i].Index, $end - $marks[$i].Index)
+        $r = @(Motor-Rows $part | Where-Object { $_.Groups[1].Value -eq "$($i + 1)" })
+        if (-not $r.Count) { Fail (T 'm_noread'); $script:motorLog = 'motors quiet: no readout'; return 1 }
+        $v = [int]$r[0].Groups[3].Value; $rows += $v; if ($v -eq 0) { $dead += ($i + 1) }
+    }
+    $sev = 0; if ($dead.Count -or -not $stopped) { $sev = 1 }
+    Close-Pending (@('OK', 'WARN')[$sev])
+    $rev = "$($script:cur.yawrev)" -match '^(ON|1|TRUE)$'
+    for ($i = 0; $i -lt $count; $i++) {
+        Write-Host "$IND$(T 'm_row' ($i + 1))  " -ForegroundColor Gray -NoNewline
+        if ($mx -eq 'QUADX' -and $count -eq 4) {
+            $cw = ($i -eq 0 -or $i -eq 3) -xor $rev
+            Write-Host ("{0,-16}" -f (T "m_pos$($i + 1)")) -ForegroundColor Gray -NoNewline
+            Write-Host ("{0,-20}" -f (T (@('m_ccw', 'm_cw')[[int]$cw]))) -ForegroundColor Yellow -NoNewline
+        }
+        Write-Host ("{0,5} {1}" -f $rows[$i], (T 'unit_rpm')) -ForegroundColor Cyan
+    }
+    foreach ($n in $dead) { Warn (T 'm_qdead' $n) }
+    if (-not $stopped) { Warn (T 'm_nostop') }
+    $script:motorLog = "motors quiet sev=$sev rpm=$($rows -join ',')"
+    return $sev
+}
+
 # ---------------------------------------------------------------- request parsing
 # Splits what follows a command word into: quad name, motor mode, leftover words.
 # Name: the first word after the command, in any letters and any case; quotes only if it has spaces.
@@ -628,7 +678,7 @@ function Do-Bind([string]$rest, [switch]$New) {
     }
     Save-Orig $d
     Set-Content (Join-Path $quads 'last.txt') $name -Encoding utf8
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft }
+    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
 
     Kv (T 'kv_id') $id
     Kv (T 'kv_craft') $d.craft
@@ -664,7 +714,7 @@ function Do-Fix([string]$rest) {
     $name = Name-For $id
     if (-not $name) { return }
     $NAME = $name.ToUpper()
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft }
+    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
     Kv (T 'kv_drone') "$NAME $id"
 
     $todo = [ordered]@{}
@@ -899,7 +949,7 @@ function Do-Tune([string[]]$axes, [int]$dir, [int]$times) {
     if ($plan.Count -eq 0) { Note (T 'n_nochange'); return }
 
     # no question here: the command itself is the decision, and the opposite word undoes it
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft }
+    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
     if (-not (Write-And-Verify $name $id $plan @())) {
         Log "$name $id tune NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
@@ -1041,7 +1091,7 @@ function Do-Edit([string[]]$only = @()) {
         $plan[$f.key] = $v
         if ($shown -ne $now) { $touched = $true; Kv $f.label "$shown -> $now $($f.unit)".TrimEnd() }
     }
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft }
+    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
     if (-not (Write-And-Verify $name $id $plan @())) {
         Log "$name $id edit NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
@@ -1159,7 +1209,7 @@ function Do-ThrEdit {
     if ($null -eq $r) { Note (T 'n_nothing'); return }
     $plan = [ordered]@{ thr_mid = [int]$fields[0].text; thr_expo = [int]$fields[1].text }
     Kv (T 'kv_thr') "$([int]$d.vals['thr_mid']) / $([int]$d.vals['thr_expo']) -> $($plan.thr_mid) / $($plan.thr_expo)"
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft }
+    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
     if (-not (Write-And-Verify $name $id $plan @())) {
         Log "$name $id throttle edit NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
@@ -1232,7 +1282,7 @@ function Do-Throttle([int]$dir, [int]$times) {
     # no question, as with the axes: the opposite word goes back. Always both values, so the
     # profile's curve is complete on its own.
     $plan = [ordered]@{ thr_mid = $nm; thr_expo = $ne }
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft }
+    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
     if (-not (Write-And-Verify $name $id $plan @())) {
         Log "$name $id throttle NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
@@ -1444,7 +1494,7 @@ function Do-PidEdit {
         if ("$([int]$d.vals[$f.key])" -ne "$([int]$f.text)") { Kv $f.label "$([int]$d.vals[$f.key]) -> $([int]$f.text)" }
     }
     Write-Host "$IND[!] $(T 'w_risky')" -ForegroundColor Yellow
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft }
+    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
     if (-not (Write-And-Verify $name $id $plan @())) {
         Log "$name $id pid edit NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
@@ -1483,7 +1533,7 @@ function Do-Stiff([int]$dir) {
     if (-not (Ask (T 'q_apply'))) { Note (T 'n_nothing'); return }
 
     $todo = [ordered]@{}; foreach ($k in $want.Keys) { if ("$($d.vals[$k])" -ne "$($want[$k])") { $todo[$k] = $want[$k] } }
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft }
+    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
     if ($todo.Count -and -not (Write-And-Verify $name $id $todo @())) {
         Log "$name $id stiffness NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
@@ -1495,13 +1545,13 @@ function Do-Stiff([int]$dir) {
 }
 
 # ---------------------------------------------------------------- motors, status, radio, help
-function Do-Motors([int]$secs = 1) {
+function Do-Motors([int]$secs = 1, [switch]$Quiet) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Rule (T 'r_motors')
     if (-not (Need-Bind)) { return }
     if (-not (Acquire)) { return }
     $script:requireId = $script:cur.id   # bf.ps1 checks the id before anything spins
-    try { $sev = Motor-Check $secs } finally { $script:requireId = $null }
+    try { if ($Quiet) { $sev = Motor-Quiet $secs } else { $sev = Motor-Check $secs } } finally { $script:requireId = $null }
     Log "motors only: $($script:motorLog)"
     Verdict $sev (T 'r_motors') (T 'good_motors') $clock
 }
@@ -1855,7 +1905,11 @@ function Dispatch([string]$line) {
             if ($axes.Count -and (Opt-M $low)) { Do-Edit $axes }
             elseif ($axes.Count -and $dir) { Do-Tune $axes $dir $times }
 
-            elseif ($low -match $script:STR['rx_motor']) { if ($low -match '(\d+)') { Do-Motors ([int]$Matches[1]) } else { Do-Motors 1 } }
+            elseif ($low -match $script:STR['rx_motor']) {
+                $q = $low -match ('(?i)(^|\s)-' + (Opt 'q') + '(\s|$)')
+                $s = 1; if ($q) { $s = 2 }; if ($low -match '(\d+)') { $s = [int]$Matches[1] }
+                Do-Motors $s -Quiet:$q
+            }
             else { Fail (T 'f_unknowncmd') }
         }
     } catch { Fail (Local-Error $_.Exception.Message) }

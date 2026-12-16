@@ -155,6 +155,21 @@ Check 'a motor that does not turn is red: do not fly' ($o.Contains((T 'm_dead' 3
 $script:fc.rpm = @(1200, 1195, 900, 1210)
 $o = Line $C.motors
 Check 'uneven motors are a remark' ($o.Contains(((T 'm_spread') -f 28).Substring(0, 12)) -and -not $o.Contains($green))
+# quiet run: one motor at a time, slower than the normal run, which way each should turn
+$script:fc.rpm = @(1200, 1195, 1188, 1210); $script:fc.escErr = @(0, 0, 0, 0)
+$n0 = $script:sent.Count; $o = Line $C.motors_quiet
+$qs = @($script:sent | Select-Object -Skip $n0)
+Check 'motors -q starts each motor on its own, slower than the normal run, and never all at once' ((($qs | Where-Object { $_ -match '^motor [0-3] 1025$' }).Count -eq 4) -and -not ($qs -contains 'motor 255 1050') -and ($qs -contains 'motor 255 1000') -and -not $script:fc.running)
+Check 'motors -q: two seconds each by default, three speed readings per motor' (@($qs | Where-Object { $_ -eq 'dshot_telemetry_info' }).Count -eq 12 -and $o.Contains((T 'm_qstep' 4 2)))
+Check 'motors -q on a quad X with props in: 1 and 4 clockwise, 2 and 3 counter-clockwise' ($o -match ("(?m)" + [regex]::Escape((T 'm_row' 1)) + '\s+' + [regex]::Escape((T 'm_pos1'))  + '\s+' + [regex]::Escape((T 'm_cw')) + '\s') -and $o -match ("(?m)" + [regex]::Escape((T 'm_row' 2)) + '\s+' + [regex]::Escape((T 'm_pos2'))  + '\s+' + [regex]::Escape((T 'm_ccw')) + '\s') -and $o -match ("(?m)" + [regex]::Escape((T 'm_row' 4)) + '\s+' + [regex]::Escape((T 'm_pos4'))  + '\s+' + [regex]::Escape((T 'm_cw')) + '\s') -and $o.Contains($green))
+$script:cur.yawrev = 'ON'
+$o = Line $C.motors_quiet
+Check 'motors -q with the motors reversed (props out): every direction flips' ($o -match ("(?m)" + [regex]::Escape((T 'm_row' 1)) + '\s+' + [regex]::Escape((T 'm_pos1'))  + '\s+' + [regex]::Escape((T 'm_ccw')) + '\s') -and $o -match ("(?m)" + [regex]::Escape((T 'm_row' 2)) + '\s+' + [regex]::Escape((T 'm_pos2'))  + '\s+' + [regex]::Escape((T 'm_cw')) + '\s'))
+$script:cur.yawrev = 'OFF'
+$script:fc.rpm = @(1200, 0, 1188, 1210)
+$n0 = $script:sent.Count; $o = Line "$($C.motors_quiet) 1"
+Check 'motors -q: a motor that does not start this slow is a remark, not red; seconds still count' ($o.Contains((T 'm_qdead' 2)) -and -not $o.Contains($green) -and -not $o.Contains(((T 'v_fail') -f (T 'r_motors'), '').Substring(0, 16)) -and @($script:sent | Select-Object -Skip $n0 | Where-Object { $_ -eq 'dshot_telemetry_info' }).Count -eq 4)
+$script:fc.rpm = @(1200, 1195, 1188, 1210)
 # an over/under octo (mixer OCTOX8): eight motors report; the smaller bottom layer turns faster
 # than the top, so each layer of four is compared only with itself
 $script:fc.rpm = @(1390, 1386, 1400, 1394, 1820, 1810, 1835, 1828); $script:fc.escErr = @(0, 0, 0, 0, 0, 0, 0, 0)
@@ -166,6 +181,13 @@ Check 'a motor of the second layer that does not turn is red' ($o.Contains((T 'm
 $script:fc.rpm = @(1390, 1386, 1400, 1394, 1820, 1400, 1835, 1828)
 $o = Line $C.motors
 Check 'an uneven layer is named in the remark' ($o.Contains((T 'm_spread_grp' 5 8 0).Substring(0, 12)) -and -not $o.Contains((T 'm_spread_grp' 1 4 0).Substring(0, 12)) -and -not $o.Contains($green))
+# the frame type comes from the drone at bind: an octo runs all eight one by one, numbers only
+$script:fc.mixer = 'OCTOX8'
+$o = Line "$($C.bind) SIM"
+$n0 = $script:sent.Count; $o = Line $C.motors_quiet
+Check 'motors -q on an octo: the bind read the frame, eight motors one by one, no directions guessed' ($script:cur.mixer -eq 'OCTOX8' -and @($script:sent | Select-Object -Skip $n0 | Where-Object { $_ -match '^motor [0-7] 1025$' }).Count -eq 8 -and -not $o.Contains((T 'm_ccw')) -and $o.Contains((T 'm_qstep' 8 2)))
+$script:fc.mixer = $null
+$o = Line "$($C.bind) SIM"
 $o = Line $C.status
 Check 'status counts every ESC at rest: 8/8' ($o.Contains('8/8'))
 $script:fc.escErr = @(0, 0, 0, 0, 0, 0, 0, 0)

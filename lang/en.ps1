@@ -144,6 +144,10 @@
     m_spread = 'motors differ by {0}%'
     m_spread_grp = 'motors {0}-{1} differ by {2}%'
     m_nostop = 'motor stop not confirmed'
+    m_qstep = 'one motor at a time, slow: {0} x {1} s, turn seen from above'
+    m_pos1 = 'rear right'; m_pos2 = 'front right'; m_pos3 = 'rear left'; m_pos4 = 'front left'
+    m_cw = 'clockwise'; m_ccw = 'counter-clockwise'
+    m_qdead = 'motor {0} did not start this slow'
     chip_motors = 'motors'; chip_even = 'even'; chip_after = 'after run'; chip_stopped = 'stopped'
 
     # ---- fix
@@ -282,7 +286,7 @@
     help = @(
         @('bind [ NAME | -n NAME | -ls ]', 'find the drone on USB; -n: create a new profile from the standard set; -ls: choose from saved profiles'),
         @('status [ -p NAME ] [ -diff ]', 'check the drone; -diff: what changed; -p: a saved profile, no drone'),
-        @('motors [ -N ]', 'motor run for N seconds, 1 if not given'),
+        @('motors [ -N ] [ -q ]', 'motor run for N seconds, 1 if not given; -q: one at a time, very slow, to see which way each turns'),
         @(),
         @('set rates [ -m ]', 'write the profile''s rates, PID level and OSD choices; -m: type the rates by hand'),
         @('set throttle [ -m ]', 'write the profile''s throttle curve; -m: type it by hand'),
@@ -308,7 +312,7 @@
         bind = 'bind'; bind_none = 'bind'; unknown = 'make it pretty'; status = 'status'
         fix_ctl = 'set rates'; fix_all = 'set rates throttle'; set_thr = 'set throttle'; set_thr_edit = 'set throttle -m'; old_ctl = 'set controls'; fix_snd = 'set sound off'; snd_on = 'set sound on'; old_fix = 'fix controls'; set_name = 'set name'; sticks_on = 'set sticks on'; sticks_off = 'set sticks off'; sticks = 'set sticks'
         yaw_more = 'yaw more'; roll_more = 'roll more'; roll_less = 'roll less'; pr_less = 'pitch roll less'
-        motors = 'motors'; motors_full = 'motors -3'
+        motors = 'motors'; motors_full = 'motors -3'; motors_quiet = 'motors -q'
         fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
     }
 }

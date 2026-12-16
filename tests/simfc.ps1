@@ -39,7 +39,7 @@ function Sim-FC([string[]]$commands, [bool]$save) {
                 $o += 'Motor    Type   eRPM    RPM     Hz Invalid   TEMP    VCC   CURR  ST/EV   DBG1   DBG2   DBG3'
                 $o += '=====  ====== ====== ====== ====== ======= ====== ====== ====== ====== ====== ====== ======'
                 for ($m = 0; $m -lt $fc.rpm.Count; $m++) {
-                    $v = 0; if ($fc.running) { $v = $fc.rpm[$m] }
+                    $v = 0; if ($fc.running) { $v = $fc.rpm[$m] } elseif ($fc.on -and $fc.on[$m] -gt 1000) { $v = [int]($fc.rpm[$m] * ($fc.on[$m] - 1000) / 50) }
                     $o += ("    {0}   R----   {1,5}  {2,5}     {3,2}  {4,5:0.00}%      0   0.00      0      0" -f ($m + 1), ($v * 7), $v, [int]($v / 60), $fc.escErr[$m])
                 }
                 $o += ''
@@ -47,6 +47,7 @@ function Sim-FC([string[]]$commands, [bool]$save) {
             '^diff all$' {
                 $o += '# version'; $o += '# Betaflight / STM32F405 (S405) 4.5.0 Apr 28 2024 / 01:55:44 (c155f58) MSP API: 1.46'; $o += ''
                 $o += 'board_name STM32F405'; $o += "mcu_id $($fc.id)"; $o += ''
+                if ($fc.mixer) { $o += "mixer $($fc.mixer)"; $o += '' }
                 if (-not $fc.beeps) { $o += 'beeper -GYRO_CALIBRATED'; $o += 'beeper -RX_LOST' }
                 $o += '# master'; $o += "set craft_name = $($fc.master.craft_name)"; $o += ''
                 # four rate profiles as a real board lists them: the active one (0), then three the
@@ -75,8 +76,14 @@ function Sim-FC([string[]]$commands, [bool]$save) {
             '^beeper -' { $beepOff = $true }
             '^beeper ALL$' { $beepOn = $true }
             '^beacon -' { }
-            '^motor 255 1050$' { $fc.running = $true; $o += 'Using all outputs.'; $o += 'all motors: 146' }
-            '^motor 255 1000$' { $fc.running = $false; $o += 'Using all outputs.'; $o += 'all motors: 0' }
+            '^motor (\d+) (\d+)$' {
+                # 255 = all; one motor by its index from 0, as on the real board; 1000 = stop
+                $ix = [int]$Matches[1]; $val = [int]$Matches[2]
+                if (-not $fc.on) { $fc.on = @{} }
+                if ($ix -eq 255) { $fc.running = ($val -gt 1000); $fc.on = @{}; $o += 'Using all outputs.'; $o += "all motors: $([int](($val - 1000) * 2.9))" }
+                elseif ($ix -ge $fc.rpm.Count) { $o += "###ERROR: MOTOR: INDEX NOT BETWEEN 0 AND $($fc.rpm.Count - 1)###"; $rejected += $c }
+                else { $fc.on[$ix] = $val; $o += "motor ${ix}: $val" }
+            }
             default { $o += '###ERROR: UNKNOWN COMMAND###'; $rejected += $c }
         }
     }
@@ -85,7 +92,7 @@ function Sim-FC([string[]]$commands, [bool]$save) {
         if ($beepOff) { $fc.beeps = $false }
         if ($beepOn) { $fc.beeps = $true }
     }
-    $fc.running = $false   # the board restarts at the end of every session
+    $fc.running = $false; $fc.on = @{}   # the board restarts at the end of every session
     if ($rejected.Count) { $o += ''; $o += "### REJECTED BY THE FC ($($rejected.Count)):"; $o += ($rejected | ForEach-Object { "   $_" }) }
     return ($o -join "`n")
 }
