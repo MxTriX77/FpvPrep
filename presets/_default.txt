@@ -27,14 +27,20 @@
 # Expo 45 puts the first 40 % of roll and pitch stick on 0-35 deg/s. Holding against
 # 8-15 m/s wind needs 3-11 deg of tilt and gust corrections of 5-15 deg/s, all in there.
 #
-# Throttle is deliberately NOT in this set. An earlier version wrote a curve (mid 45,
-# expo 40) worked out for a hover at 31-52 % of motor power. The first heavy quad it was
-# flown on lifts off at about 62 %, and its builder had shaped the throttle for that
-# (mid 100, expo 100: power = 1 - (1 - stick)^3, which spreads the last 10 % of power over
-# almost half the stick, where a loaded quad on a tired battery spends its time).
-# Overwriting it moved lift-off from about 28 % stick to 70 % and squeezed that last 10 %
-# into 6 points of stick. How much power a quad has in hand cannot be worked out from
-# here; the builder's throttle curve stays as it is.
+# Throttle (mid 100, expo 25) is a START curve, written only by "set throttle", never by
+# "set rates", and only to a type whose profile names no curve of its own. No single curve
+# can give every type a lift-off at 30-45 on the stick and a calm hover: the types flown so
+# far lift off between about 24 % and 62 % of motor power, and squeezing that spread into
+# 20 points of stick makes the curve as punchy as a builder's. So this curve only has to be
+# safe for a first flight on any of them: across lift-off powers of 20-68 % it lifts off
+# between 14 and 60 on the stick, with no dead or jumpy part, and full stick is full power.
+# Heavy types (the dangerous side: lifting off near the top of the stick) are favoured over
+# light ones. It is the curve the builders of one heavy type already fly. After that flight,
+# "set liftoff N" turns the pilot's lift-off number into power and, if this curve puts it
+# outside 30-45, gives the type a curve fitted to it (lift-off 35-41, least punch up to
+# cruise, still 25-50 with 10 % more or less cargo). An earlier version wrote its own fixed
+# curve (mid 45, expo 40) over every builder's and moved a 62 % quad's lift-off to 70 on the
+# stick; this one is at 53 for that quad, and the fit brings it to about 40.
 #
 # Feedforward fades out over the inner 40 % of stick and ignores slow stick movement, so
 # small corrections do not kick the motors.
@@ -55,6 +61,8 @@ set rc_smoothing_auto_factor = 80
 set feedforward_transition = 40
 set feedforward_jitter_factor = 12
 set feedforward_boost = 0
+set thr_mid = 100
+set thr_expo = 25
 
 # Battery sag compensation OFF: with it on, the firmware holds back up to about half of full
 # power on a fresh pack (more the lower the low-battery warning is), and a loaded drone would not lift off.

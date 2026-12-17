@@ -108,7 +108,9 @@ Check 'one drone''s own values are written on top of the type''s' ((Val 'thr_mid
 [IO.File]::Delete((Join-Path $data 'presets\drones\5150aaaa.txt'))
 $script:fc.rates.thr_mid = '50'; $script:fc.rates.thr_expo = '25'
 Check 'the standard set switches battery sag compensation off' ((Get-Content (Join-Path $repo 'presets\_default.txt') -Raw) -match '(?m)^set vbat_sag_compensation = 0\s*$')
-Check 'the standard set shipped with the tool leaves the throttle curve alone' (-not ((Get-Content (Join-Path $repo 'presets\_default.txt') -Raw) -match '(?m)^set (thr_|throttle)'))
+$sc = Read-Settings (Join-Path $repo 'presets\_default.txt'); $st = Thr-Table ([int]$sc['thr_mid']) ([int]$sc['thr_expo'])
+$ls = @(20..68 | Where-Object { $_ % 4 -eq 0 } | ForEach-Object { Thr-Stick $st (10 * $_) })
+Check 'the standard start curve lifts off between 14 and 60 on the stick for lift-off powers of 20-68 %' ($ls.Count -eq 13 -and ($ls | Measure-Object -Minimum).Minimum -ge 13.5 -and ($ls | Measure-Object -Maximum).Maximum -le 60.5 -and $st[10] -eq 1000)
 
 # ---------------------------------------------------------------- axis tuning
 $o = Line $C.yaw_more @('y')
@@ -271,20 +273,12 @@ $o = Line "$($C.bind) zed"
 Check 'a lower-case name is accepted and finds the same type' ($o.Contains('f00d0000') -and $o.Contains('ZED') -and (Last-Name) -eq 'zed')
 $o = Line "$($C.bind) $($C.odd_name)"
 Check 'a lower-case name in the console language is accepted' ($o.Contains($C.odd_name.ToUpper()) -and (Last-Name) -eq $C.odd_name)
-# a drone that an older version left with its own throttle curve (45 / 40) gets the builder's back
+# a profile that names no throttle curve: set throttle gives its drones the standard start curve
 Set-Content (Join-Path $data 'presets\THR.txt') -Encoding utf8 -Value @('# rates only', 'set roll_srate = 25')
-$script:fc = New-FC 'aaaa11110000222233334444' 'THR20'
-$script:fc.rates.thr_mid = '45'; $script:fc.rates.thr_expo = '40'; $script:fc.otherThr = @('100', '100')
-$o = Line "$($C.bind) THR"; $o = Line $C.fix_all
-Check 'the old tool''s throttle curve is replaced by what the other rate profiles hold' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '100' -and $o.Contains('45 / 40 -> 100 / 100') -and (Val 'roll_srate') -eq '25')
-$script:fc = New-FC 'bbbb11110000222233334444' 'THR20'
-$script:fc.rates.thr_mid = '45'; $script:fc.rates.thr_expo = '40'
-$o = Line "$($C.bind) THR"; $o = Line $C.fix_all
-Check 'with the other profiles at firmware default it goes back to the default curve' ((Val 'thr_mid') -eq '50' -and (Val 'thr_expo') -eq '0')
 $script:fc = New-FC 'cccc11110000222233334444' 'THR20'
 $script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '100'; $script:fc.otherThr = @('100', '100')
-$o = Line "$($C.bind) THR"; $n0 = $script:sent.Count; $o = Line $C.fix_all
-Check 'a throttle curve the tool did not write is never touched' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '100' -and -not $o.Contains((T 'kv_thr_back')) -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set thr_'))
+$o = Line "$($C.bind) THR"; $o = Line $C.fix_all
+Check 'a profile with no curve of its own gets the standard start curve' ((Val 'thr_mid') -eq '43' -and (Val 'thr_expo') -eq '40' -and $o.Contains('100 / 100 -> 43 / 40') -and (Val 'roll_srate') -eq '25')
 # a type whose saved settings name a throttle curve: every drone of the type gets that curve
 Set-Content (Join-Path $data 'presets\CRV.txt') -Encoding utf8 -Value @('# with its own throttle curve', 'set roll_srate = 25', 'set thr_mid = 100', 'set thr_expo = 78')
 $script:fc = New-FC 'dddd11110000222233334444' 'CRV20'
@@ -294,7 +288,7 @@ Check 'a throttle curve named in a type''s settings is written' ((Val 'thr_mid')
 $script:fc = New-FC 'eeee11110000222233334444' 'CRV20'
 $script:fc.rates.thr_mid = '45'; $script:fc.rates.thr_expo = '40'; $script:fc.otherThr = @('100', '100')
 $o = Line "$($C.bind) CRV"; $o = Line $C.fix_all
-Check 'and it is what a drone with the old tool''s curve gets, not the builder''s' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '78' -and -not $o.Contains((T 'kv_thr_back')))
+Check 'and it is what a drone with the old tool''s curve gets, not the builder''s' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '78')
 
 # ---------------------------------------------------------------- throttle softer / stiffer
 # softer = smoother regular flight: less punch (the most power 10 % of stick adds between lift-off
@@ -329,17 +323,13 @@ Check 'the profile''s curve is the starting point, not what this drone happens t
 $script:fc = New-FC 'aaaa22220000222233334444' 'MID20'
 Set-Content (Join-Path $data 'presets\MID.txt') -Encoding utf8 -Value @('# rates only', 'set roll_srate = 25')
 $script:fc.rates.thr_mid = '50'; $script:fc.rates.thr_expo = '20'
+Thr-Band 'NOSUCH'; $mm, $me = Thr-Next 43 40 1 1
 $o = Line "$($C.bind) MID"; $o = Line $C.thr_softer
-Check 'a type with no curve saved starts from the drone''s own' ((Curve) -eq '87/15' -and $o.Contains('50 / 20 -> 87 / 15') -and (Val 'roll_srate') -eq '15')
-Check 'a profile that had no curve now names both values' ((Preset 'MID') -match 'set thr_mid = 87' -and (Preset 'MID') -match 'set thr_expo = 15')
+Check 'a type with no curve saved starts from the standard start curve, not the drone''s own' ((Curve) -eq "$mm/$me" -and $o.Contains("50 / 20 -> $mm / $me") -and "$mm/$me" -ne '43/40' -and (Val 'roll_srate') -eq '15')
+Check 'a profile that had no curve now names both values' ((Preset 'MID') -match "set thr_mid = $mm" -and (Preset 'MID') -match "set thr_expo = $me")
 $o = Line (Again $C.thr_softer 10)
 $sh = Thr-Shape (Thr-Table (Val 'thr_mid') (Val 'thr_expo'))
 Check 'and softer never leaves a nearly dead part, nor a part far punchier than the rest' ($sh[1] -ge 30 -and 5 * $sh[1] -ge 2 * $sh[0])
-$script:fc = New-FC 'bbbb22220000222233334444' 'OLD20'
-Set-Content (Join-Path $data 'presets\OLD.txt') -Encoding utf8 -Value @('# rates only', 'set roll_srate = 25')
-$script:fc.rates.thr_mid = '45'; $script:fc.rates.thr_expo = '40'; $script:fc.otherThr = @('100', '100')
-$o = Line "$($C.bind) OLD"; $o = Line $C.thr_softer
-Check 'a drone with the old tool''s curve starts from what its other rate profiles hold' ((Curve) -eq '97/55' -and $o.Contains('45 / 40 -> 97 / 55'))
 
 # ---------------------------------------------------------------- set sticks on / off
 $script:fc = New-FC 'dddd22220000222233334444' 'STK20'
@@ -539,8 +529,9 @@ $o = Line "$($C.ptune) DIF $(Again $C.thr_softer 2)"
 Check 'throttle softer twice on the profile''s own curve' ((Preset 'DIF') -match "set thr_mid = $m2" -and (Preset 'DIF') -match "set thr_expo = $e2" -and $o.Contains("94 / 47 -> $m2 / $e2") -and $script:sent.Count -eq $n0)
 $o = Line "$($C.ptune) DIF $($C.pid_stiffer)" @('y')
 Check 'pid stiffer moves the profile''s level, after asking' ((Preset 'DIF') -match '# stiffness: 2' -and (Has $o 'w_risky') -and $script:sent.Count -eq $n0)
+Thr-Band 'TWO'; $tm, $te = Thr-Next 43 40 1 1
 $o = Line "$($C.ptune) TWO $($C.thr_softer)"
-Check 'a profile with no throttle curve cannot get one offline' ((Has $o 'f_pnothr') -and -not ((Preset 'TWO') -match 'thr_expo'))
+Check 'offline, a profile with no throttle curve steps from the standard start curve' ((Preset 'TWO') -match "set thr_mid = $tm" -and (Preset 'TWO') -match "set thr_expo = $te" -and $o.Contains("43 / 40 -> $tm / $te") -and $script:sent.Count -eq $n0)
 $o = Line "$($C.ptune) NOSUCH $($C.yaw_more)"
 Check 'a name with no profile is said so, nothing created' ($o.Contains((T 'f_nopreset' 'NOSUCH')) -and -not (Test-Path (Join-Path $data 'presets\NOSUCH.txt')))
 $script:cur = $null; $o = Line "$($C.ptune) DIF $($C.roll_less)"
@@ -588,7 +579,8 @@ $script:fc = New-FC 'cccc77770000222233334444' 'LOW20'
 $script:fc.rates.thr_mid = '12'; $script:fc.rates.thr_expo = '82'
 $o = Line "$($C.bind) LOW"; $n0 = $script:sent.Count
 $o = Line "$($C.liftoff) 45"
-Check 'with a bound drone the profile''s curve is used and the old number is shown' ((Preset 'LOW') -match '# liftoff: 22' -and -not ((Preset 'LOW') -match '# liftoff: 17') -and $o.Contains("$(T 'v_power' 17) -> $(T 'v_power' 22)") -and $script:sent.Count -eq $n0)
+Check 'with a bound drone the curve it holds is used and the old number is shown' ((Preset 'LOW') -match '# liftoff: 22' -and -not ((Preset 'LOW') -match '# liftoff: 17') -and $o.Contains("$(T 'v_power' 17) -> $(T 'v_power' 22)") -and $script:sent.Count -eq $n0)
+Check 'a curve of the type''s own that puts lift-off in 30-45 is kept' ((Preset 'LOW') -match 'set thr_expo = 82' -and -not $o.Contains((T 'n_setthr')) -and $o.Contains((T 'kv_liftat')))
 Thr-Band 'LOW'
 Check 'the band follows the lift-off: 1.7 x, at most 70 % of the way to full' ($thrLift -eq 220 -and $thrCruise -eq 374)
 Thr-Band 'NOSUCH'
@@ -608,12 +600,32 @@ Check 'no step moves lift-off more than 5 on the stick: here stiffer stops after
 $o = Line "$($C.prof) LOW"
 Check 'status -p shows the lift-off power' ($o.Contains((T 'kv_liftoff')) -and $o.Contains((T 'v_power' 22)))
 Set-Content (Join-Path $data 'presets\NOC.txt') -Encoding utf8 -Value @('# no throttle curve', 'set roll_srate = 25')
-$o = Line "$($C.liftoff) 30 $popt NOC"
-Check 'offline, a profile with no curve is refused' ((Has $o 'f_pnothr') -and -not ((Preset 'NOC') -match 'liftoff'))
+$o = Line "$($C.liftoff) 30 $popt NOC"; $np = [int][Math]::Round((Thr-Power (Thr-Table 43 40) 30) / 10)
+Thr-Band 'NOC'; $f0 = Thr-Fit $np
+Check 'a type still on the standard start curve gets a fitted curve after its first lift-off, even in 30-45' ((Preset 'NOC') -match "# liftoff: $np" -and (Preset 'NOC') -match "set thr_mid = $($f0[0])" -and (Preset 'NOC') -match "set thr_expo = $($f0[1])" -and $o.Contains("43 / 40 -> $($f0[0]) / $($f0[1])"))
+Set-Content (Join-Path $data 'presets\NOC.txt') -Encoding utf8 -Value @('# no throttle curve', 'set roll_srate = 25')
 $script:fc = New-FC 'dddd77770000222233334444' 'NOC20'
 $script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '100'
-$o = Line "$($C.bind) NOC"; $o = Line "$($C.liftoff) 30"
-Check 'with a bound drone and no curve in the profile, the drone''s own curve is read' ((Preset 'NOC') -match '# liftoff: 66')
+$o = Line "$($C.bind) NOC"; $n0 = $script:sent.Count; $o = Line "$($C.liftoff) 30"
+Thr-Band 'NOC'; $fit = Thr-Fit 66; $ft = Thr-Table $fit[0] $fit[1]
+Check 'with a bound drone the curve it flew with is read, not the profile''s' ((Preset 'NOC') -match '# liftoff: 66' -and $script:sent.Count -eq $n0)
+Check 'lift-off outside 30-45 on the type''s curve gives the type a fitted curve' ((Preset 'NOC') -match "set thr_mid = $($fit[0])" -and (Preset 'NOC') -match "set thr_expo = $($fit[1])" -and $o.Contains("43 / 40 -> $($fit[0]) / $($fit[1])") -and $o.Contains((T 'n_setthr')))
+Check 'the fitted curve lifts off at 35-41, and at 25-50 with 10 % more or less cargo' ((Thr-Stick $ft 660) -ge 35 -and (Thr-Stick $ft 660) -le 41 -and (Thr-Stick $ft 594) -ge 25 -and (Thr-Stick $ft 726) -le 50)
+# the case that happened: a type's curve made for a light reading, flown on a drone still on its builder's curve
+Set-Content (Join-Path $data 'presets\HVY.txt') -Encoding utf8 -Value @('# wrong lift-off', '# liftoff: 26', 'set roll_srate = 25', 'set thr_mid = 18', 'set thr_expo = 77')
+$script:fc = New-FC 'eeee77770000222233334444' 'HVY20'
+$script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '25'
+$o = Line "$($C.bind) HVY"; $o = Line "$($C.liftoff) 42"
+$h = Read-Settings (Join-Path $data 'presets\HVY.txt'); $ht = Thr-Table ([int]$h['thr_mid']) ([int]$h['thr_expo'])
+Check 'flown at 42 on the builder''s 100 / 25 is 52 % power, and the type''s 18 / 77 (lift-off 75) is replaced' ((Preset 'HVY') -match '# liftoff: 52' -and $o.Contains('75 ->') -and (Thr-Stick $ht 520) -ge 35 -and (Thr-Stick $ht 520) -le 41)
+foreach ($p in 20, 24, 40, 62, 68) { Thr-Band ''; $script:thrLift = 10 * $p; $script:thrCruise = [int][Math]::Round([Math]::Min(17 * $p, 10 * $p + 0.7 * (1000 - 10 * $p))); $f = Thr-Fit $p
+    Check "a curve fits a lift-off of $p % power" ($null -ne $f -and $f[3] -ge 350 -and $f[3] -le 410) }
+# a type with no file at all: the lift-off number creates it, and it still counts as on the start curve
+$script:fc = New-FC 'ffff77770000222233334444' 'NEWT20'
+$script:fc.rates.thr_mid = '43'; $script:fc.rates.thr_expo = '40'
+$o = Line "$($C.bind) NEWT"; $o = Line "$($C.liftoff) 35"
+$nq = [int][Math]::Round((Thr-Power (Thr-Table 43 40) 35) / 10); Thr-Band 'NEWT'; $f1 = Thr-Fit $nq
+Check 'a type with no profile yet gets the fitted curve too' ((Preset 'NEWT') -match "# liftoff: $nq" -and (Preset 'NEWT') -match "set thr_mid = $($f1[0])" -and (Preset 'NEWT') -match "set thr_expo = $($f1[1])" -and $o.Contains((T 'n_setthr')))
 
 # ---------------------------------------------------------------- set rates and set throttle are separate
 Set-Content (Join-Path $data 'presets\SPL.txt') -Encoding utf8 -Value @('# rates and a curve', 'set roll_srate = 25', 'set thr_mid = 100', 'set thr_expo = 70')
@@ -629,11 +641,11 @@ $script:fc.rates.roll_srate = '15'; $n0 = $script:sent.Count
 $o = Line $C.set_thr
 Check 'set throttle writes only the profile''s throttle curve' ((Val 'thr_mid') -eq '100' -and (Val 'thr_expo') -eq '70' -and (Val 'roll_srate') -eq '15' -and $o.Contains('100 / 100 -> 100 / 70') -and $o.Contains((T 'done_thr')) -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set roll_'))
 Set-Content (Join-Path $data 'presets\SPL.txt') -Encoding utf8 -Value @('# rates only', 'set roll_srate = 25')
-$s0 = $script:saves; $o = Line $C.set_thr
-Check 'set throttle on a profile with no curve says so and writes nothing' ($o.Contains((T 'n_nothrsaved' 'SPL')) -and $script:saves -eq $s0 -and (Val 'thr_expo') -eq '70')
+$o = Line $C.set_thr
+Check 'set throttle on a profile with no curve writes the standard start curve' ((Val 'thr_mid') -eq '43' -and (Val 'thr_expo') -eq '40' -and $o.Contains('100 / 70 -> 43 / 40'))
 $script:typed = @{ thr_expo = '55' }; $script:toProfile = $true
 $o = Line $C.set_thr_edit
-Check 'set throttle -m opens the throttle editor' ($script:opened -contains 'thr_expo=70' -and (Val 'thr_expo') -eq '55')
+Check 'set throttle -m opens the throttle editor' ($script:opened -contains 'thr_expo=40' -and (Val 'thr_expo') -eq '55')
 $script:typed = @{}
 
 # ---------------------------------------------------------------- the safety limit

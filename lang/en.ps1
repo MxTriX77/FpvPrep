@@ -174,9 +174,7 @@
     b_named = '{0}  //  NAME SET  //  {1}'
     n_nothing = 'nothing changed.'
     s_ctl = 'rates: {0} values'
-    kv_thr_back = 'throttle, builder''s curve back'
     n_nothrsaved = 'profile {0} has no throttle curve: the drone keeps its own. give it one: throttle softer / stiffer, or throttle -m'
-    w_thr_unknown = 'throttle curve 45 / 40 came from an older version; the original is not known'
     s_snd = 'sound: {0}'
     s_write = 'writing to drone and saving'
     s_verify = 'drone restarting, reading back'
@@ -234,6 +232,8 @@
     r_liftoff = 'SET  //  LIFT-OFF AT {0} %'
     kv_liftoff = 'lift-off'; v_power = '{0} % power'; v_stick = 'stick'
     b_liftoff = '{0}  //  LIFT-OFF {1} % POWER  //  {2}'
+    kv_liftat = 'lift-off on the type''s curve'; n_setthr = 'set throttle puts it on each drone'
+    w_nofit = 'lift-off at {0} on the stick, and no curve fits it: the type''s curve is kept'
 
     # ---- pid stiffer / pid softer
     rx_pid = '^(pid)(\s+|$)'
@@ -289,12 +289,12 @@
         @('motors [ -N ] [ -q ]', 'motor run for N seconds, 1 if not given; -q: one at a time, very slow, to see which way each turns'),
         @(),
         @('set rates [ -m ]', 'write the profile''s rates, PID level and OSD choices; -m: type the rates by hand'),
-        @('set throttle [ -m ]', 'write the profile''s throttle curve; -m: type it by hand'),
+        @('set throttle [ -m ]', 'write the profile''s throttle curve, or the standard one; -m: type it by hand'),
         @('set sound [ on | off ]', 'the beeper'),
         @('set sticks [ on | off ]', 'stick pictures on the OSD'),
         @('set horizon [ on | off ]', 'horizon line on the OSD'),
         @('set name NAME', 'change the name shown on the OSD'),
-        @('set liftoff N [ -p NAME ]', 'the OSD throttle at lift-off; throttle softer / stiffer then work around it'),
+        @('set liftoff N [ -p NAME ]', 'after a flight, the OSD throttle at lift-off; outside 30-45 the type gets a curve fitted to it'),
         @(),
         @('yaw | pitch | roll  [ more | less | -m ] [ -p NAME ]', 'rates; -m: type them by hand'),
         @('throttle [ softer | stiffer | -m ] [ -p NAME ]', 'throttle curve; -m: type it by hand'),
