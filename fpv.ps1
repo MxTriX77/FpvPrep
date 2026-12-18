@@ -48,7 +48,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.10'
+$VERSION = '2.11'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -345,7 +345,7 @@ function Write-And-Verify([string]$name, [string]$id, $set, [string[]]$more) {
     $out = Talk $cmds -Save -AfterReboot
     if ($out -match 'REJECTED') {
         Fail (T 'f_rejected')
-        (Lines $out) | Where-Object { $_ -match '^(set|beeper|beacon) ' } | Select-Object -Last 5 | ForEach-Object { Item $_ }
+        (Lines $out) | Where-Object { $_ -match '^(set|beeper|beacon) |^(Allowed|String length)' } | Select-Object -Unique | Select-Object -Last 5 | ForEach-Object { Item $_ }
         Log "$name $id REJECTED"; return $false
     }
     Step (T 's_verify')
@@ -775,6 +775,7 @@ function Do-Fix([string]$rest) {
     if ($sndWant -eq 'on') { $sound = @('beeper ALL'); Step (T 's_snd' (T 'w_on').ToLower()) -Plain }
 
     $done = @(); if ($ctl) { $done += (T 'done_ctl') }; if ($thr) { $done += (T 'done_thr') }; if ($snd) { $done += (T 'done_snd') }
+    Orig-Add $d $todo.Keys
     $ok = Write-And-Verify $name $id $todo $sound
     if ($ok -and $snd) { Set-Mark-Saved $name 'sound' $sndWant }
     Log "$name $id fix $($done -join '+') ok=$ok"
@@ -1577,6 +1578,166 @@ function Do-Stiff([int]$dir) {
     Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
 }
 
+# ---------------------------------------------------------------- bfset
+# bfset WORD: list the drone's Betaflight settings with WORD in their name. Reads only.
+# bfset NAME=VALUE: write any one of them, Betaflight's own name and value, and keep it with the
+# quad type, so set rates gives it to every drone of the type. With -p PROFILE: the saved profile
+# only, no drone needed.
+# What is open is decided here by exact name: flight feel, the OSD, names and blackbox content.
+# Anything else is refused before USB is touched: switches, channels, receiver, failsafe, arming,
+# motor outputs, ports, the video transmitter, and any setting a custom firmware adds (what it does
+# is not known). bf.ps1's own refusals still stand behind this. Not in the list on purpose:
+# rates_type (every rate this tool writes is in ACTUAL numbers) and simplified_* (the firmware does
+# nothing with them until a second command applies them).
+$BFOPEN = @{}
+foreach ($k in (@'
+abs_control_cutoff abs_control_error_limit abs_control_gain abs_control_limit acro_trainer_angle_limit acro_trainer_debug_axis
+acro_trainer_gain acro_trainer_lookahead_ms angle_earth_ref angle_feedforward angle_feedforward_smoothing_ms angle_limit
+angle_p_gain anti_gravity_cutoff_hz anti_gravity_gain anti_gravity_p_gain blackbox_disable_acc blackbox_disable_alt
+blackbox_disable_bat blackbox_disable_debug blackbox_disable_gps blackbox_disable_gyro blackbox_disable_gyrounfilt
+blackbox_disable_mag blackbox_disable_motors blackbox_disable_pids blackbox_disable_rc blackbox_disable_rpm blackbox_disable_rssi
+blackbox_disable_setpoint blackbox_high_resolution blackbox_mode blackbox_sample_rate craft_name d_max_advance d_max_gain
+d_max_pitch d_max_roll d_max_yaw d_min_pitch d_min_roll d_min_yaw d_pitch d_roll d_yaw deadband dshot_bidir dterm_lpf1_dyn_expo
+dterm_lpf1_dyn_max_hz dterm_lpf1_dyn_min_hz dterm_lpf1_static_hz dterm_lpf1_type dterm_lpf2_static_hz dterm_lpf2_type
+dterm_notch_cutoff dterm_notch_hz dyn_idle_d_gain dyn_idle_i_gain dyn_idle_max_increase dyn_idle_min_rpm dyn_idle_p_gain
+dyn_idle_start_increase dyn_notch_count dyn_notch_max_hz dyn_notch_min_hz dyn_notch_q f_pitch f_roll f_yaw feedforward_averaging
+feedforward_boost feedforward_jitter_factor feedforward_max_rate_limit feedforward_smooth_factor feedforward_transition
+gyro_lpf1_dyn_expo gyro_lpf1_dyn_max_hz gyro_lpf1_dyn_min_hz gyro_lpf1_static_hz gyro_lpf1_type gyro_lpf2_static_hz
+gyro_lpf2_type gyro_notch1_cutoff gyro_notch1_hz gyro_notch2_cutoff gyro_notch2_hz horizon_delay_ms horizon_ignore_sticks
+horizon_level_strength horizon_limit_degrees horizon_limit_sticks i_pitch i_roll i_yaw integrated_yaw_relax iterm_limit
+iterm_relax iterm_relax_cutoff iterm_relax_type iterm_rotation iterm_windup level_race_mode p_pitch p_roll p_yaw pilot_name
+pitch_expo pitch_rate_limit pitch_rc_rate pitch_srate profile_name quickrates_rc_expo rateprofile_name rc_smoothing
+rc_smoothing_auto_factor rc_smoothing_auto_factor_throttle rc_smoothing_debug_axis rc_smoothing_feedforward_cutoff
+rc_smoothing_setpoint_cutoff rc_smoothing_throttle_cutoff roll_expo roll_rate_limit roll_rc_rate roll_srate
+rpm_filter_fade_range_hz rpm_filter_harmonics rpm_filter_lpf_hz rpm_filter_min_hz rpm_filter_q rpm_filter_weights thr_corr_angle
+thr_corr_value thr_expo thr_mid throttle_boost throttle_boost_cutoff throttle_limit_percent throttle_limit_type tpa_breakpoint
+tpa_low_always tpa_low_breakpoint tpa_low_rate tpa_mode tpa_rate vbat_sag_compensation vbat_sag_lpf_period yaw_deadband yaw_expo
+yaw_lowpass_hz yaw_rate_limit yaw_rc_rate yaw_srate
+osd_ah_invert osd_ah_max_pit osd_ah_max_rol osd_ah_pos osd_ah_sbar_pos osd_alt_alarm osd_altitude_pos
+osd_anti_gravity_pos osd_avg_cell_voltage_pos osd_battery_usage_pos osd_camera_frame_height osd_camera_frame_pos
+osd_camera_frame_width osd_canvas_height osd_canvas_width osd_cap_alarm osd_compass_bar_pos osd_core_temp_alarm osd_core_temp_pos
+osd_craft_name_pos osd_craftname_msgs osd_crosshairs_pos osd_current_pos osd_debug_pos osd_disarmed_pos osd_distance_alarm
+osd_efficiency_pos osd_esc_current_alarm osd_esc_rpm_alarm osd_esc_rpm_freq_pos osd_esc_rpm_pos osd_esc_temp_alarm
+osd_esc_tmp_pos osd_flight_dist_pos osd_flip_arrow_pos osd_flymode_pos osd_framerate_hz osd_g_force_pos osd_gps_lap_best3_pos
+osd_gps_lap_curr_pos osd_gps_lap_prev_pos osd_gps_lat_pos osd_gps_lon_pos osd_gps_sats_pos osd_gps_sats_show_pdop
+osd_gps_speed_pos osd_home_dir_pos osd_home_dist_pos osd_link_quality_alarm osd_link_quality_pos osd_link_tx_power_pos
+osd_log_status_pos osd_logo_on_arming osd_logo_on_arming_duration osd_mah_drawn_pos osd_menu_background osd_motor_diag_pos
+osd_nheading_pos osd_nvario_pos osd_pid_pitch_pos osd_pid_profile_name_pos osd_pid_roll_pos osd_pid_yaw_pos
+osd_pidrate_profile_pos osd_pilot_name_pos osd_pit_ang_pos osd_power_pos osd_profile osd_profile_1_name osd_profile_2_name
+osd_profile_3_name osd_profile_name_pos osd_rate_profile_name_pos osd_ready_mode_pos osd_remaining_time_estimate_pos
+osd_rol_ang_pos osd_rsnr_alarm osd_rsnr_pos osd_rssi_alarm osd_rssi_dbm_alarm osd_rssi_dbm_pos osd_rssi_pos osd_rtc_date_time_pos
+osd_show_spec_prearm osd_stat_avg_cell_value osd_stat_bitmask osd_stick_overlay_left_pos osd_stick_overlay_radio_mode
+osd_stick_overlay_right_pos osd_sys_bitrate_pos osd_sys_delay_pos osd_sys_distance_pos osd_sys_fan_speed_pos
+osd_sys_goggle_dvr_pos osd_sys_goggle_voltage_pos osd_sys_lq_pos osd_sys_vtx_dvr_pos osd_sys_vtx_temp_pos osd_sys_vtx_voltage_pos
+osd_sys_warnings_pos osd_throttle_pos osd_tim1 osd_tim2 osd_tim_1_pos osd_tim_2_pos osd_total_flights_pos osd_units
+osd_up_down_reference_pos osd_use_quick_menu osd_vbat_pos osd_vtx_channel_pos osd_warn_bitmask osd_warnings_pos osd_wh_drawn_pos
+'@ -split '\s+')) { if ($k) { $BFOPEN[$k] = $true } }
+# each drone's own: written to the drone, never kept with the type
+$BFOWN = 'craft_name', 'pilot_name'
+# Keeps one setting with the type. $have: the values the others hold now. PID and the throttle curve
+# are kept whole, as pid -m and throttle -m do, because the rest of the tool steps from whole sets.
+function Bf-Keep([string]$name, [string]$key, [string]$val, $have) {
+    $add = [ordered]@{}
+    $set = @(); if ($pidKeys -contains $key) { $set = $pidKeys } elseif ($key -in 'thr_mid', 'thr_expo') { $set = 'thr_mid', 'thr_expo' }
+    foreach ($k in $set) { if ($null -ne $have[$k]) { $add[$k] = $have[$k] } }
+    $add[$key] = $val
+    Save-Preset $name $add
+    if ($pidKeys -contains $key) { Set-Stiff-Level $name 0 }
+    # an earlier "set horizon" / "set sticks" choice would write over the value just typed
+    $mark = ''; if ($key -eq 'osd_ah_pos') { $mark = 'horizon' } elseif ($key -match '^osd_stick_overlay_') { $mark = 'sticks' }
+    if ($mark) { $file = Join-Path $presets "$name.txt"; Set-Content $file @(Get-Content $file -Encoding UTF8 | Where-Object { $_ -notmatch "^# ${mark}:" }) -Encoding utf8 }
+    Ok (T 'ok_remembered' $name.ToUpper())
+}
+# The value as typed, checked against the one in place. The firmware reads a mistyped number
+# ("4O") as 4 and a word as 0 without a complaint, so that is caught here. $false: refused, said so.
+function Bf-Value([string]$key, [string]$val, $now) {
+    if ($val -notmatch '^[\x20-\x7E]+$') { Fail (T 'f_bfchars'); return $false }
+    if ($key -match 'name$' -or "$now" -notmatch '^-?\d+$') { return $val }
+    if ($val -notmatch '^-?\d{1,9}$') { Fail (T 'f_bfnum' $key $val); return $false }
+    return "$([int]$val)"
+}
+function Do-Bfset([string]$rest) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $name = ''
+    if (($pm = [regex]::Match($rest, '(?i)(^|\s)-' + (Opt 'p') + '\s+("([^"]+)"|([^-\s]\S*))\s*$')).Success) { $name = "$($pm.Groups[3].Value)$($pm.Groups[4].Value)"; $rest = $rest.Remove($pm.Index) }
+    $rest = $rest.Trim() -replace '(?i)^set\s+', ''   # a line copied out of Betaflight
+    if ($rest -notmatch '^(\w+)\s*(=\s*(\S.*))?$') { Note (T 'n_bfwhat'); return }
+    $key = $Matches[1].ToLower(); $val = "$($Matches[3])"
+    $NAME = $name.ToUpper(); $file = Join-Path $presets "$name.txt"
+    Rule (T 'r_bfset' $key)
+    if ($val -and -not $BFOPEN[$key]) { Fail (T 'f_bflocked' $key); return }
+    if ($name -and -not (Test-Path $file)) { Fail (T 'f_nopreset' $NAME); return }
+
+    # look up
+    if (-not $val) {
+        if ($name) { $vals = Read-Settings $file; $who = $NAME }
+        else {
+            if (-not (Acquire)) { return }
+            Step (T 's_readonly')
+            $d = Read-Drone
+            if (-not $d.id) { Fail (T 'f_noread'); return }
+            $vals = $d.vals; $who = $d.id
+            if ($script:cur -and $script:cur.id -eq $d.id) { $who = "$($script:cur.name.ToUpper()) $($d.id)" }
+        }
+        $hits = @($vals.Keys | Where-Object { $BFOPEN[$_] -and $_.Contains($key) } | Sort-Object)
+        if (-not $hits.Count) { Note (T 'n_bfnone' $key); return }
+        foreach ($k in ($hits | Select-Object -First 30)) { Kv $k "$($vals[$k])" }
+        if ($hits.Count -gt 30) { Note (T 'n_bfmore' ($hits.Count - 30)) }
+        Write-Host ''
+        Bar (T 'b_bflist' $who $hits.Count) 'DarkCyan'
+        return
+    }
+
+    # the saved profile only
+    if ($name) {
+        if ($BFOWN -contains $key) { Fail (T 'f_bfown' $key); return }
+        $have = Read-Settings $file
+        if ($pidKeys -contains $key) {
+            $typed = [ordered]@{}; foreach ($k in $pidKeys) { if ($have.Contains($k)) { $typed[$k] = $have[$k] } }
+            if (-not $typed.Count) { Fail (T 'f_bfpid' $NAME); return }
+            $have = Pid-Wanted $typed (Stiff-Level $name)
+        }
+        elseif ($key -in 'thr_mid', 'thr_expo') { $tc = Thr-Of $name ''; if ($tc) { $have = @{ thr_mid = $tc[0]; thr_expo = $tc[1] } } }
+        $old = '-'; if ($null -ne $have[$key]) { $old = "$($have[$key])" }
+        $val = Bf-Value $key $val $old; if ($val -eq $false) { return }
+        Kv $key "$old -> $val"
+        if ($key -match '^(vbat_sag_compensation|throttle_limit_)') { Warn (T 'w_bfpower') }
+        Bf-Keep $name $key $val $have
+        Note (T 'n_bfunchecked')
+        Log "$name profile bfset $key=$val"
+        Write-Host ''
+        Bar (T 'b_ptuned' $NAME (Took $clock)) 'Green'
+        return
+    }
+
+    # the bound drone, and its type
+    if (-not (Need-Bind)) { return }
+    if (-not (Acquire)) { return }
+    Step (T 's_readdrone')
+    $d = Read-Drone
+    $id = $d.id
+    if (-not $id) { Fail (T 'f_noread'); return }
+    $type = Name-For $id; if (-not $type) { return }
+    $NAME = $type.ToUpper()
+    Kv (T 'kv_drone') "$NAME $id"
+    if ($null -eq $d.vals[$key]) { Fail (T 'f_bfabsent' $key); return }
+    if ($key -match '^(roll|pitch|yaw)_(rc_rate|srate|expo)$' -and "$($d.vals['rates_type'])" -ne 'ACTUAL') { Fail (T 'f_notactual' $d.vals['rates_type']); return }
+    $val = Bf-Value $key $val $d.vals[$key]; if ($val -eq $false) { return }
+    Kv $key "$($d.vals[$key]) -> $val"
+    if ($key -match '^(vbat_sag_compensation|throttle_limit_)') { Warn (T 'w_bfpower') }
+    if ($BFOWN -contains $key) { $pos = $d.vals["osd_${key}_pos"]; if ($null -ne $pos -and (([int]$pos) -band 0x3800) -eq 0) { Warn (T 'w_name_hidden') } }
+    if ($pidKeys -contains $key) { [void](Pid-Base $d) }   # the record of how the drone arrived
+    Orig-Add $d @($key)
+    if (-not (Write-And-Verify $type $id ([ordered]@{ $key = $val }) @())) {
+        Log "$type $id bfset $key=$val NOT CONFIRMED"
+        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
+    }
+    if ($BFOWN -contains $key) { if ($key -eq 'craft_name') { $script:cur.craft = $val }; Ok (T 'ok_drone_only') } else { Bf-Keep $type $key $val $d.vals }
+    Log "$type $id bfset $key '$($d.vals[$key])' -> '$val'"
+    Write-Host ''
+    Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
+}
+
 # ---------------------------------------------------------------- motors, status, radio, help
 function Do-Motors([int]$secs = 1, [switch]$Quiet) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -1645,6 +1806,15 @@ function Save-Orig($d) {
     $h = [ordered]@{}; foreach ($k in $trackKeys) { if ($null -ne $d.vals[$k]) { $h[$k] = $d.vals[$k] } }
     Write-Settings $file $h @('# What this drone held when it was first bound')
 }
+# A setting outside the tracked ones (bfset, or a bfset line in the profile) joins that record just
+# before it is first written, so status -diff shows it and restore puts it back.
+function Orig-Add($d, $keys) {
+    $h = Orig-Values $d.id; if ($null -eq $h) { return }
+    $new = @($keys | Where-Object { $trackKeys -notcontains $_ -and -not $h.Contains($_) -and $null -ne $d.vals[$_] })
+    if (-not $new.Count) { return }
+    foreach ($k in $new) { $h[$k] = $d.vals[$k] }
+    Write-Settings (Join-Path $quads "orig_$($d.id).txt") $h @('# What this drone held when it was first bound')
+}
 function Orig-Values([string]$id) {
     $file = Join-Path $quads "orig_$id.txt"
     if (Test-Path $file) { return (Read-Settings $file) }
@@ -1675,6 +1845,10 @@ function Diff-Rows {
     $rows += @{ label = (T 'kv_horizon'); keys = @('osd_ah_pos'); show = { param($h, $k) & $vis $h[$k[0]] }.GetNewClosure() }
     $rows += @{ label = (T 'kv_osdname'); keys = @('craft_name'); show = { param($h, $k) "$($h[$k[0]])" } }
     return $rows
+}
+# Settings written with bfset have no label of their own: one row each, under Betaflight's name
+function Raw-Rows($h) {
+    return @($h.Keys | Where-Object { $trackKeys -notcontains $_ } | ForEach-Object { @{ label = $_; keys = @($_); show = { param($v, $k) "$($v[$k[0]])" } } })
 }
 # In words, where the change is a whole number of the tool's own steps: "2 x softer"
 function Diff-Steps($row, $orig, $now) {
@@ -1708,7 +1882,7 @@ function Diff-Steps($row, $orig, $now) {
 }
 # Compares the drone with how it arrived. Returns the rows with .old, .new and .changed filled in.
 function Diff-Compare($d, $orig) {
-    $rows = Diff-Rows
+    $rows = @(Diff-Rows) + @(Raw-Rows $orig)
     foreach ($r in $rows) {
         $known = -not @($r.keys | Where-Object { $null -eq $orig[$_] -or $null -eq $d.vals[$_] }).Count
         $r.known = $known; $r.changed = $false
@@ -1750,7 +1924,7 @@ function Do-Profile([string]$name, [bool]$diff) {
     if (-not (Test-Path $file)) { Fail (T 'f_nopreset' $NAME); return }
     $own = Read-Settings $file; $std = Read-Settings $stdFile
     $rows = @()
-    foreach ($r in (Diff-Rows)) {
+    foreach ($r in (@(Diff-Rows) + @(Raw-Rows $own))) {
         if (@($r.keys | Where-Object { $null -eq $own[$_] }).Count) { continue }
         $r.new = & $r.show $own $r.keys; $r.old = '-'; $r.changed = $false
         if ($diff) {
@@ -1893,9 +2067,12 @@ function Dispatch([string]$line) {
             elseif (($nm = [regex]::Match($rest, '(?i)(^|\s)-' + (Opt 'n') + '(?=\s|$)')).Success) { Do-Bind $rest.Remove($nm.Index, $nm.Length) -New }
             else { Do-Bind $rest }
         }
+        elseif ($low -match $script:STR['rx_bfset']) { Do-Bfset $line.Trim().Substring($Matches[0].Length) }
         elseif ($low -match $script:STR['rx_fix']) {
             $rest = $line.Trim().Substring($Matches[0].Length)
-            if ($rest -match ('(?i)^\s*-' + (Opt 'p') + '\s+("([^"]+)"|(\S+))\s*(.*)$')) { Do-ProfileTune "$($Matches[2])$($Matches[3])" $Matches[4] }
+            # "set roll_srate = 30" is a Betaflight line, not set rates
+            if ($rest -match '^\s*\w+\s*=') { Note (T 'n_usebfset' $rest.Trim()) }
+            elseif ($rest -match ('(?i)^\s*-' + (Opt 'p') + '\s+("([^"]+)"|(\S+))\s*(.*)$')) { Do-ProfileTune "$($Matches[2])$($Matches[3])" $Matches[4] }
             elseif ($rest.ToLower() -match $script:STR['rx_liftoff']) { Do-Liftoff $rest.Substring($Matches[0].Length) }
             elseif ($rest.ToLower() -match $script:STR['rx_name']) { Do-Name $rest.Substring($Matches[0].Length) } elseif ($rest.ToLower() -match $script:STR['rx_sticks']) { Do-Sticks $rest.ToLower().Substring($Matches[0].Length) } elseif ($rest.ToLower() -match $script:STR['rx_ctl'] -and (Opt-M $rest)) { Do-Edit } elseif ($rest.ToLower() -match $script:STR['rx_setthr'] -and (Opt-M $rest)) { Do-ThrEdit } elseif ($rest.ToLower() -match $script:STR['rx_horizon']) { Do-Horizon $rest.ToLower().Substring($Matches[0].Length) } else { Do-Fix $rest }
         }

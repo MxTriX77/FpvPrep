@@ -648,6 +648,66 @@ $o = Line $C.set_thr_edit
 Check 'set throttle -m opens the throttle editor' ($script:opened -contains 'thr_expo=40' -and (Val 'thr_expo') -eq '55')
 $script:typed = @{}
 
+# ---------------------------------------------------------------- bfset: any open Betaflight setting
+Set-Content (Join-Path $data 'presets\RAW.txt') -Encoding utf8 -Value @('# for bfset', 'set roll_srate = 25', 'set thr_mid = 60', 'set thr_expo = 30')
+$script:fc = New-FC 'abcd11110000222233334444' 'RAW20'
+$n0 = $script:sent.Count; $script:cur = $null
+$o = Line "$($C.bfset) pilot_name=BIRD"
+Check 'bfset does not write without a bind' ((Has $o 'f_nobind') -and $script:sent.Count -eq $n0)
+$o = Line "$($C.bfset) name"
+Check 'bfset WORD lists the settings with that word, bound or not, and writes nothing' ($o -match 'craft_name \.+ RAW20' -and $o -match 'pilot_name \.+ -' -and $o -match 'osd_pilot_name_pos' -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set '))
+$o = Line "$($C.bfset) provider"; $o2 = Line "$($C.bfset) angle"
+Check 'a receiver setting and a custom firmware one are never listed' ($o.Contains((T 'n_bfnone' 'provider')) -and -not $o.Contains('CRSF') -and -not $o2.Contains('angle_custom_gf'))
+$o = Line "$($C.bind) RAW"; $n0 = $script:sent.Count; $before = $script:saves
+foreach ($k in 'serialrx_provider', 'angle_custom_gf', 'min_check', 'small_angle', 'motor_output_reordering', 'align_board_yaw', 'vtx_power', 'osd_aux_channel', 'rates_type', 'simplified_master_multiplier') {
+    $o = Line "$($C.bfset) $k = 1"; Check "bfset refuses $k before the drone is touched" ($o.Contains((T 'f_bflocked' $k)) -and $script:sent.Count -eq $n0) }
+$o = Line "$($C.bfset)"; $o2 = Line "$($C.bfset) tpa_rate 50"; $o3 = Line "$($C.bfset) tpa_rate="
+Check 'bfset with nothing, with no =, or with no value says how to type it' ((Has $o 'n_bfwhat') -and (Has $o2 'n_bfwhat') -and (Has $o3 'n_bfwhat') -and $script:sent.Count -eq $n0)
+$o = Line "$($C.set_raw) roll_srate = 30"
+Check 'set NAME = VALUE points to bfset and does not run set rates' ($o.Contains((T 'n_usebfset' 'roll_srate = 30')) -and $script:sent.Count -eq $n0)
+$o = Line "$($C.bfset) pilot_name=Bird 7"
+Check 'bfset writes pilot_name to this drone' ((Val 'pilot_name') -ceq 'Bird 7' -and $o.Contains('- -> Bird 7') -and (Has $o 'ok_drone_only'))
+Check 'a name is never kept with the type' (-not ((Preset 'RAW') -match 'pilot_name'))
+$o = Line "$($C.bfset) set tpa_rate = 50"
+Check 'a line copied from Betaflight works, and the value is kept with the type' ((Val 'tpa_rate') -eq '50' -and $o.Contains('65 -> 50') -and (Preset 'RAW') -match '(?m)^set tpa_rate = 50\s*$')
+$o = Line "$($C.bfset) tpa_rate=500"
+Check 'a value the drone refuses: its allowed range is shown, the profile is left alone' ((Has $o 'f_rejected') -and $o.Contains('Allowed range: 0 - 100') -and [regex]::Matches($o, 'set tpa_rate = 500').Count -eq 1 -and (Val 'tpa_rate') -eq '50' -and (Preset 'RAW') -match 'set tpa_rate = 50')
+$n0 = $script:saves; $o = Line "$($C.bfset) tpa_rate=4O"
+Check 'a mistyped number is caught before it is written' ($o.Contains((T 'f_bfnum' 'tpa_rate' '4O')) -and $script:saves -eq $n0)
+$o = Line "$($C.bfset) osd_mah_drawn_pos=1"
+Check 'an open setting this drone does not have is said so' ($o.Contains((T 'f_bfabsent' 'osd_mah_drawn_pos')) -and $script:saves -eq $n0)
+$o = Line "$($C.bfset) tpa_mode=pd"
+Check 'a word value is written' ((Val 'tpa_mode') -eq 'PD' -and (Preset 'RAW') -match 'set tpa_mode = pd')
+$o = Line $C.diff
+Check 'status -diff shows what bfset changed, with the old value' ($o -match 'tpa_rate \.+ 65 ->  50' -and $o -match 'pilot_name \.+ - ->  Bird 7')
+$o = Line "$($C.prof) RAW"
+Check 'status -p shows a bfset line of the profile' ($o -match 'tpa_rate \.+ 50')
+$o = Line $C.restore @('y')
+Check 'restore puts a bfset setting back' ((Val 'tpa_rate') -eq '65' -and (Val 'pilot_name') -eq '-')
+$script:fc = New-FC 'abcd22220000222233334444' 'RAW21'
+$o = Line "$($C.bind) RAW"; $o = Line $C.fix_ctl; $o2 = Line $C.diff
+Check 'set rates gives a bfset setting to the next drone of the type, and status -diff knows its old value' ((Val 'tpa_rate') -eq '50' -and (Val 'pilot_name') -eq '-' -and $o2 -match 'tpa_rate \.+ 65 ->  50')
+$o = Line "$($C.bfset) vbat_sag_compensation=100"
+Check 'a setting that can take away full power is written with a warning' ((Val 'vbat_sag_compensation') -eq '100' -and (Has $o 'w_bfpower'))
+$o = Line "$($C.bfset) thr_expo=35"
+Check 'one half of the throttle curve keeps the whole curve with the type' ((Preset 'RAW') -match 'set thr_mid = 50' -and (Preset 'RAW') -match 'set thr_expo = 35')
+Set-Stiff-Level 'RAW' 2; $o = Line "$($C.bfset) p_roll=80"; $h = Read-Settings (Join-Path $data 'presets\RAW.txt')
+Check 'one PID number keeps the whole set with the type, level back to 0' ((Val 'p_roll') -eq '80' -and $h['p_roll'] -eq '80' -and $h['d_pitch'] -eq '65' -and (Stiff-Level 'RAW') -eq 0)
+# the saved profile only
+$n0 = $script:sent.Count
+$o = Line "$($C.bfset) tpa_rate=40 $popt RAW"
+Check 'bfset -p changes only the saved profile and says the value is unchecked' ((Preset 'RAW') -match 'set tpa_rate = 40' -and $o.Contains('50 -> 40') -and (Has $o 'n_bfunchecked') -and $script:sent.Count -eq $n0)
+$o = Line "$($C.bfset) tpa $popt RAW"
+Check 'bfset WORD -p lists from the saved profile' ($o -match 'tpa_rate \.+ 40' -and $script:sent.Count -eq $n0)
+$o = Line "$($C.bfset) pilot_name=A $popt RAW"; $o2 = Line "$($C.bfset) tpa_rate=40 $popt NOSUCH"; $o3 = Line "$($C.bfset) min_check=1000 $popt RAW"
+Check 'a name, an unknown profile and a closed setting are refused there' ($o.Contains((T 'f_bfown' 'pilot_name')) -and $o2.Contains((T 'f_nopreset' 'NOSUCH')) -and $o3.Contains((T 'f_bflocked' 'min_check')) -and -not ((Preset 'RAW') -match 'pilot_name|min_check'))
+Set-Stiff-Level 'RAW' 1; $o = Line "$($C.bfset) i_roll=33 $popt RAW"; $h = Read-Settings (Join-Path $data 'presets\RAW.txt')
+Check 'PID in the profile: the level is worked into the other numbers and goes back to 0' ($h['i_roll'] -eq '33' -and $h['p_roll'] -eq '88' -and (Stiff-Level 'RAW') -eq 0)
+$o = Line "$($C.bfset) p_roll=50 $popt SPL"
+Check 'PID in a profile with no PID of its own needs the drone' ($o.Contains((T 'f_bfpid' 'SPL')) -and -not ((Preset 'SPL') -match 'p_roll'))
+$bad = @($BFOPEN.Keys | Where-Object { $_ -match 'rx|serial|failsafe|servo|arm(?!on)|switch|aux|chann|adjust|check|motor_|pinio|beeper|align|^vtx|telemetry|crsf|(?<!black)box|^gps|dshot_(?!bidir)|3d|runaway|launch' -and $_ -notmatch '^osd_(?!aux|rcch|adjust)' })
+Check "nothing about switches, receiver, arming or outputs is open ($($BFOPEN.Count) open)" ($bad.Count -eq 0 -and $BFOPEN.Count -gt 250)
+
 # ---------------------------------------------------------------- the safety limit
 # everything the console ever sent must pass bf.ps1's own guard
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'bf.ps1'), [ref]$null, [ref]$null)
@@ -655,6 +715,7 @@ $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.As
 $forbidden = Invoke-Expression $assign.Right.Extent.Text
 $blocked = @($script:sent | Sort-Object -Unique | Where-Object { $_.Trim() -match $forbidden })
 Check "none of the $(@($script:sent | Sort-Object -Unique).Count) distinct commands sent is refused by bf.ps1" ($blocked.Count -eq 0)
+Check 'nothing bfset opens is refused by bf.ps1' (@($BFOPEN.Keys | Where-Object { "set $_ = 1" -match $forbidden }).Count -eq 0)
 Check 'bf.ps1 still refuses switch, channel and failsafe commands' (('aux 0 0 0 900 2100 0 0' -match $forbidden) -and ('set failsafe_delay = 5' -match $forbidden) -and ('rxfail 3 h' -match $forbidden) -and ('beacon RX_LOST' -match $forbidden) -and ('beeper RX_LOST' -match $forbidden) -and -not ('beeper ALL' -match $forbidden) -and ('defaults' -match $forbidden))
 $shipped = @(Get-ChildItem (Join-Path $repo 'presets') -Filter '*.txt' | ForEach-Object { Get-Content $_.FullName } | Where-Object { $_ -and $_ -notmatch '^\s*#' })
 Check "all $($shipped.Count) lines of the shipped settings files are plain 'set' lines the guard allows" (@($shipped | Where-Object { $_ -notmatch '^set \w+ = \S+$' -or $_ -match $forbidden }).Count -eq 0)

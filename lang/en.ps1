@@ -9,6 +9,7 @@
     # ---- command words
     rx_bind   = '^(bind|connect|connected)(\s+|$)'
     rx_fix    = '^(set|fix)(\s+|$)'
+    rx_bfset = '^bfset(\s+|$)'
     rx_fix_short = '^(controls|rates|sound)(\s+|$)'
     rx_name = '^(name)(\s+|$)'
     rx_sticks = '^(sticks?)(\s+|$)'; rx_on = '\b(on|show)\b'; rx_off = '\b(off|hide)\b'
@@ -202,6 +203,20 @@
     q_apply = 'apply?'
     ok_remembered = 'remembered for every {0}.'
     b_done = '{0}  //  DONE  //  {1}'
+    r_bfset = 'BFSET  //  {0}'
+    n_bfwhat = 'bfset WORD   lists settings   /   bfset SETTING=VALUE   writes one'
+    n_usebfset = 'for a Betaflight setting type:   bfset {0}'
+    n_bfnone = 'no setting with "{0}" in its name that this tool can change'
+    n_bfmore = '{0} more. Type more of the name'
+    n_bfunchecked = 'the value was not checked: no drone'
+    f_bflocked = 'bfset does not change "{0}". To look up a name:   bfset WORD'
+    f_bfabsent = 'this drone has no setting "{0}"'
+    f_bfnum = '{0} takes a whole number, not "{1}"'
+    f_bfchars = 'Latin letters, digits and signs only'
+    f_bfown = '{0} is for one drone, not for a profile. Bind the drone and write it there'
+    f_bfpid = 'the profile of {0} has no PID numbers of its own. Do it with the drone on USB'
+    w_bfpower = 'this can take away full throttle power. Check lift-off before a loaded flight'
+    b_bflist = '{0}  //  SETTINGS: {1}'
 
     # ---- set controls -m: the editor
     r_edit = 'SET  //  CONTROLS BY HAND'
@@ -294,6 +309,7 @@
         @('set sticks [ on | off ]', 'stick pictures on the OSD'),
         @('set horizon [ on | off ]', 'horizon line on the OSD'),
         @('set name NAME', 'change the name shown on the OSD'),
+        @('bfset [ WORD | SETTING=VALUE ] [ -p NAME ]', 'any Betaflight setting for flight, OSD or names: look it up by a word, or write it'),
         @('set liftoff N [ -p NAME ]', 'after a flight, the OSD throttle at lift-off; outside 30-45 the type gets a curve fitted to it'),
         @(),
         @('yaw | pitch | roll  [ more | less | -m ] [ -p NAME ]', 'rates; -m: type them by hand'),
@@ -313,6 +329,6 @@
         fix_ctl = 'set rates'; fix_all = 'set rates throttle'; set_thr = 'set throttle'; set_thr_edit = 'set throttle -m'; old_ctl = 'set controls'; fix_snd = 'set sound off'; snd_on = 'set sound on'; old_fix = 'fix controls'; set_name = 'set name'; sticks_on = 'set sticks on'; sticks_off = 'set sticks off'; sticks = 'set sticks'
         yaw_more = 'yaw more'; roll_more = 'roll more'; roll_less = 'roll less'; pr_less = 'pitch roll less'
         motors = 'motors'; motors_full = 'motors -3'; motors_quiet = 'motors -q'
-        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
+        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; bfset = 'bfset'; set_raw = 'set'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
     }
 }

@@ -23,6 +23,9 @@ Double-click `FPV.cmd`. Keep Betaflight Configurator closed or disconnected: onl
 | `set horizon on`, `set horizon off` | Shows or hides the horizon line on the OSD, where the drone already has it. Remembered for the quad type. |
 | `yaw more -p NAME`, `throttle softer -p NAME`, `pid stiffer -p NAME` (or `set -p NAME yaw more`) | The tuning words applied to a saved profile, with no drone connected. Every drone of that name gets the result on its next `set rates` (or `set throttle`, for the curve). A profile with no throttle curve steps from the standard start curve. |
 | `set name NAME` | Changes the name the drone shows on its OSD. Latin letters, digits, space and `_ . -`, up to 16 characters. |
+| `bfset WORD` | Lists the drone's Betaflight settings with that word in their name, with their values. Writes nothing and needs no bind. |
+| `bfset SETTING=VALUE` | Writes one Betaflight setting, under its own name, to the bound drone and reads it back, for example `bfset tpa_rate=50`. It is kept in the profile, so `set rates` gives it to every drone of the type; `craft_name` and `pilot_name` stay on the one drone. If the drone refuses a value, the allowed range is shown. |
+| `bfset SETTING=VALUE -p NAME` | The same in the saved profile only, no drone needed. `bfset WORD -p NAME` lists from the profile. |
 | `set liftoff N` (or `set liftoff N -p NAME`) | After a flight: N is the throttle number the OSD showed at lift-off. It is turned into motor power on the curve the bound drone held (offline: the type's) and saved in the profile. A type still on the standard start curve, or whose curve puts that lift-off outside 30-45, gets a curve fitted to it (see Throttle). `throttle softer` / `stiffer` then work around that power. Writes nothing to the drone. |
 | `set sticks on`, `set sticks off` | Shows or hides the two stick pictures on the OSD, side by side at the bottom centre (Mode 2). Their size is fixed by the firmware. Written to the connected drone and remembered for the quad type, so `set rates` gives it to every drone of that type. |
 | `yaw more`, `pitch roll less`, `yaw more more` | Adjusts rates in fixed steps. Shows old and new values and writes them. The change is remembered for the quad type; the opposite word undoes it. Say the word again for that many steps at once. |
@@ -69,6 +72,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.8.2 | linking: ports Windows remembers from unplugged drones are skipped (they caused a false "port busy, close Betaflight"), open failures say the real cause, a drone left in command mode by a cut cable is taken back |
 | 2.9 | motors -q: one motor at a time, slow, with where it sits and which way it should turn |
 | 2.10 | Throttle fitted per type: set throttle writes a standard start curve to a type with no curve; set liftoff converts on the curve the drone actually held and fits the type's curve to its lift-off |
+| 2.11 | bfset: look up and write any Betaflight setting for flight feel, the OSD or names, on the drone or in a saved profile |
 ## What the health check reads
 
 Sensors present, accelerometer calibrated, processor load, sensor bus errors, battery cells and volts per cell, radio link, each ESC answering (motors at rest), and the reasons Betaflight would refuse to arm. Everything healthy is packed into two lines; each problem gets one line.
@@ -80,6 +84,8 @@ A PID worked out from assumed inertia and thrust lands a factor of 2-3 away from
 ## Safety limit
 
 `bf.ps1` refuses, before the port is opened, any command that could change switches, aux channels, adjustments, the channel map, receiver or failsafe settings, pin or resource mapping, servos, serial ports or features. It changes flight feel only: rates, PID, feedforward, the throttle curve, stick smoothing and deadband, the OSD name, and beeps.
+
+`bfset` goes the other way round: it writes only settings on a fixed list of names (rates, PID, filters, feedforward, throttle, stick smoothing, level modes, the OSD, names, what blackbox records) and refuses every other name before the drone is touched. Settings that only a custom firmware has are not on the list.
 
 ## Throttle
 
