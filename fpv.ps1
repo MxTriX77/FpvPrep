@@ -48,7 +48,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.11'
+$VERSION = '2.11.1'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -279,11 +279,15 @@ function Read-Drone([switch]$AfterReboot, [switch]$Health) {
     # the pilot's stick number on the curve the drone actually flew with
     if ($id -and $null -ne $vals['thr_mid'] -and $null -ne $vals['thr_expo']) { $script:seenThr[$id] = @([int]$vals['thr_mid'], [int]$vals['thr_expo']) }
 
+    $fw = ([regex]::Match($diff, 'Betaflight / \S+ \(\S+\) (\S+)')).Groups[1].Value
+    # Betaflight 2025.12 and later: thr_hover, and another throttle curve behind the same two numbers
+    if ($id) { $script:thrNewer[$id] = ''; if ($null -ne $vals['thr_hover'] -or $fw -match '^20\d\d\.') { $script:thrNewer[$id] = $(if ($fw) { $fw } else { '(?)' }) } }
+
     return @{
         head  = $head; diff = $diff; vals = $vals; otherThr = $otherThr
         id    = $id
         craft = ([regex]::Match($diff, 'craft_name = (\S+)')).Groups[1].Value
-        fw    = ([regex]::Match($diff, 'Betaflight / \S+ \(\S+\) (\S+)')).Groups[1].Value
+        fw    = $fw
         # frame type; diff lists it only when it is not the firmware default, quad X
         mixer = $(if ($diff -match '(?m)^\s*mixer (\w+)') { $Matches[1] } else { 'QUADX' })
     }
@@ -328,6 +332,16 @@ function Wanted([string]$name, [string]$id) {
 # The throttle curve a type flies with: its own (or a per-drone file's), else the standard start
 # curve. @(mid, expo), or nothing when neither names one.
 $script:seenThr = @{}
+# The curves here are worked out with the Betaflight 4.5 formula. From 2025.12 on, the firmware bends
+# the curve through a hover point (thr_mid, thr_hover): thr_mid 100 with thr_hover 50 then gives 50 %
+# power at FULL stick. So on such a drone nothing writes or judges the throttle curve (user,
+# 2026-12-19: "Block it"); only restore may put back what it arrived with. True when refused.
+$script:thrNewer = @{}
+function Thr-Refused([string]$id) {
+    if (-not $script:thrNewer[$id]) { return $false }
+    Fail (T 'f_thrnewer' $script:thrNewer[$id])
+    return $true
+}
 function Thr-Of([string]$name, [string]$id) {
     foreach ($h in @((Wanted $name $id).want, (Read-Settings $stdFile))) {
         if ($h.Contains('thr_mid') -and $h.Contains('thr_expo')) { return @([int]$h['thr_mid'], [int]$h['thr_expo']) }
@@ -732,6 +746,7 @@ function Do-Fix([string]$rest) {
     $todo = [ordered]@{}
     $w = Wanted $name $id
     if (($ctl -or $thr) -and -not $w.hasPreset) { Fail (T 'f_nopreset' $NAME); return }
+    if ($thr -and (Thr-Refused $id)) { if (-not ($ctl -or $snd)) { return }; $thr = $false }
     if ($thr) {
         # the throttle curve only: the profile's (or a per-drone file's), else the standard start
         # curve, the same for every type until its lift-off is known (user, 2026-12-17: "i use this
@@ -1207,6 +1222,7 @@ function Do-ThrEdit {
     if (-not $name) { return }
     $NAME = $name.ToUpper()
     Kv (T 'kv_drone') "$NAME $id"
+    if (Thr-Refused $id) { return }
     if ($null -eq $d.vals['thr_mid'] -or $null -eq $d.vals['thr_expo']) { Fail (T 'f_nothr'); return }
     $fields = @(
         @{ key = 'thr_mid'; group = 'thr'; label = (T 'ed_thrmid'); unit = ''; mul = 1; step = 5; min = 0; max = 100; text = "$([int]$d.vals['thr_mid'])" },
@@ -1269,6 +1285,7 @@ function Do-Throttle([int]$dir, [int]$times) {
     if (-not $name) { return }
     $NAME = $name.ToUpper()
     Kv (T 'kv_drone') "$NAME $id"
+    if (Thr-Refused $id) { return }
     if ($null -eq $d.vals['thr_mid'] -or $null -eq $d.vals['thr_expo']) { Fail (T 'f_nothr'); return }
 
     $has = "$($d.vals['thr_mid']) / $($d.vals['thr_expo'])"
@@ -1330,6 +1347,7 @@ function Do-Liftoff([string]$rest, [string]$name) {
     if (-not $name) { if (-not (Need-Bind)) { return }; $name = $script:cur.name; $who = " $($script:cur.id)" }
     $NAME = $name.ToUpper()
     Rule (T 'r_liftoff' $at)
+    if ($who -and (Thr-Refused $script:cur.id)) { return }
     $file = Join-Path $presets "$name.txt"
     if (-not (Test-Path $file) -and -not $who) { Fail (T 'f_nopreset' $NAME); return }
     $tc = Thr-Of $name ''
@@ -1721,6 +1739,7 @@ function Do-Bfset([string]$rest) {
     $NAME = $type.ToUpper()
     Kv (T 'kv_drone') "$NAME $id"
     if ($null -eq $d.vals[$key]) { Fail (T 'f_bfabsent' $key); return }
+    if ($key -in 'thr_mid', 'thr_expo' -and (Thr-Refused $id)) { return }
     if ($key -match '^(roll|pitch|yaw)_(rc_rate|srate|expo)$' -and "$($d.vals['rates_type'])" -ne 'ACTUAL') { Fail (T 'f_notactual' $d.vals['rates_type']); return }
     $val = Bf-Value $key $val $d.vals[$key]; if ($val -eq $false) { return }
     Kv $key "$($d.vals[$key]) -> $val"

@@ -240,6 +240,7 @@
     r_thr = 'THROTTLE  //  {0}'
     s_readthr = 'reading the throttle curve'
     f_nothr = 'throttle curve not found in the config'
+    f_thrnewer = 'Betaflight {0} has a different throttle curve: ours could halve full power. throttle not touched'
     kv_thr = 'throttle curve'
     # ---- set liftoff N
     rx_liftoff = '^(lift[\s-]*off)(\s+|$)'

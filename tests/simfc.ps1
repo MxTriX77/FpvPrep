@@ -8,6 +8,7 @@ function New-FC([string]$id = '5150aaaa1111222233334444', [string]$craft = 'SIM2
     return @{
         id = $id; volts = 3381; cells = 8; flags = 'CLI'; cpu = 51; gyro = 'ICM42688P'; acc = 'ICM42688P'
         rpm = @(1200, 1195, 1188, 1210); escErr = @(0, 0, 0, 0); running = $false; beeps = $true
+        fw = '4.5.0 Apr 28 2024 / 01:55:44 (c155f58) MSP API: 1.46'
         otherThr = $null   # thr_mid, thr_expo of rate profiles 1-3 when they are not at the default
         master = [ordered]@{ acc_calibration = '58,7,-6,1'; small_angle = '100'; dyn_idle_min_rpm = '0'; deadband = '0'; yaw_deadband = '0'
                              rc_smoothing_auto_factor = '30'; craft_name = $craft; pilot_name = '-'; osd_craft_name_pos = '14435'; osd_pilot_name_pos = '14435'; serialrx_provider = 'CRSF'; angle_custom_gf = '3'
@@ -45,7 +46,7 @@ function Sim-FC([string[]]$commands, [bool]$save) {
                 $o += ''
             }
             '^diff all$' {
-                $o += '# version'; $o += '# Betaflight / STM32F405 (S405) 4.5.0 Apr 28 2024 / 01:55:44 (c155f58) MSP API: 1.46'; $o += ''
+                $o += '# version'; $o += "# Betaflight / STM32F405 (S405) $($fc.fw)"; $o += ''
                 $o += 'board_name STM32F405'; $o += "mcu_id $($fc.id)"; $o += ''
                 if ($fc.mixer) { $o += "mixer $($fc.mixer)"; $o += '' }
                 if (-not $fc.beeps) { $o += 'beeper -GYRO_CALIBRATED'; $o += 'beeper -RX_LOST' }

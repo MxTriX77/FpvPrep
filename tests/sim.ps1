@@ -648,6 +648,35 @@ $o = Line $C.set_thr_edit
 Check 'set throttle -m opens the throttle editor' ($script:opened -contains 'thr_expo=40' -and (Val 'thr_expo') -eq '55')
 $script:typed = @{}
 
+# ---------------------------------------------------------------- a newer firmware with another throttle curve
+# Betaflight 2025.12 and later have thr_hover and work the curve out another way: nothing here may
+# write or judge a curve on such a drone. Arrival values and the rest of the tool stay available.
+Set-Content (Join-Path $data 'presets\NFW.txt') -Encoding utf8 -Value @('# rates and a curve', 'set roll_srate = 25', 'set thr_mid = 100', 'set thr_expo = 48')
+$script:fc = New-FC 'abab99990000222233334444' 'NFW20'
+$script:fc.fw = '2026.6.0-rc2 Sep  9 2026 / 18:26:35 (norevision) MSP API: 1.48'; $script:fc.rates.thr_hover = '50'
+$o = Line "$($C.bind) NFW"; $was = Preset 'NFW'; $no = (T 'f_thrnewer' '2026.6.0-rc2'); $n0 = $script:saves
+$script:typed = @{ thr_expo = '55' }; $script:toProfile = $true; $script:opened = @()
+foreach ($cmd in $C.set_thr, $C.thr_softer, $C.thr_sharper, $C.thr_edit, $C.set_thr_edit, "$($C.liftoff) 35", "$($C.bfset) thr_mid=90", "$($C.bfset) thr_expo=30") {
+    $o = Line $cmd
+    Check "newer firmware: '$cmd' is refused, drone and profile untouched" ($o.Contains($no) -and $script:saves -eq $n0 -and (Curve) -eq '50/0' -and (Preset 'NFW') -eq $was -and -not $script:opened.Count)
+}
+$script:typed = @{}; $n0 = $script:sent.Count
+$o = Line $C.fix_all
+Check 'newer firmware: set rates throttle writes the rates, leaves the curve and says so' ((Val 'roll_srate') -eq '25' -and (Curve) -eq '50/0' -and $o.Contains($no) -and $o -match ": $(T 'done_ctl')  //" -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set thr_'))
+$script:fc.rates.roll_srate = '15'; $o = Line $C.fix_ctl
+Check 'newer firmware: set rates works as on any drone' ((Val 'roll_srate') -eq '25' -and -not $o.Contains($no))
+$o = Line "$($C.bfset) thr_expo"
+Check 'newer firmware: the curve can still be looked up' ($o -match 'thr_expo \.+ 0')
+$script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '48'; $o = Line $C.restore @('y')
+Check 'newer firmware: restore still puts the arrival curve back' ((Curve) -eq '50/0')
+$real = $script:fc.fw; $script:fc.fw = ''; $o = Line $C.set_thr
+Check 'newer firmware: refused too when the version cannot be read' ($o.Contains((T 'f_thrnewer' '(?)')) -and (Curve) -eq '50/0')
+$script:fc.fw = $real; $script:fc.rates.Remove('thr_hover'); $o = Line $C.set_thr
+Check 'newer firmware: the version alone is enough to refuse' ($o.Contains($no) -and (Curve) -eq '50/0')
+$script:fc = New-FC 'abab99990000222233335555' 'NFW21'; $script:fc.id = 'acac99990000222233334444'
+$o = Line "$($C.bind) NFW"; $o = Line $C.set_thr
+Check 'the same type on 4.5 gets its curve as before' ((Curve) -eq '100/48' -and -not $o.Contains((T 'f_thrnewer' '4.5.0')))
+
 # ---------------------------------------------------------------- bfset: any open Betaflight setting
 Set-Content (Join-Path $data 'presets\RAW.txt') -Encoding utf8 -Value @('# for bfset', 'set roll_srate = 25', 'set thr_mid = 60', 'set thr_expo = 30')
 $script:fc = New-FC 'abcd11110000222233334444' 'RAW20'

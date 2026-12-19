@@ -47,9 +47,11 @@ function Mock-Line([string]$line) {
     $low = $line.ToLower().Trim()
     # mock only: put another pretend drone on the cable, to try what happens to the session
     if ($low -eq 'swap') { Next-Drone 'other'; Write-Host '     (another drone is on the cable now)' -ForegroundColor DarkGray; Write-Host ''; return }
+    # ... and one with the newer firmware, where the throttle is left alone
+    if ($low -eq 'swap new') { Next-Drone 'newer'; $script:fc.fw = '2026.6.0 Sep  9 2026 / 18:26:35 (norevision) MSP API: 1.48'; $script:fc.rates.thr_mid = '50'; $script:fc.rates.thr_expo = '0'; $script:fc.rates.thr_hover = '50'; $script:keepDrone = $true; Write-Host '     (a drone with Betaflight 2026.6 is on the cable now)' -ForegroundColor DarkGray; Write-Host ''; return }
     if ($low -match $script:STR['rx_bind']) {
         $r = Parse-Target $line.Trim().Substring($Matches[0].Length)
-        if ($r.name -and $r.name -notmatch '^-') { Next-Drone $r.name }
+        if ($r.name -and $r.name -notmatch '^-' -and -not $script:keepDrone) { Next-Drone $r.name }; $script:keepDrone = $false
     }
     elseif ($low -match $script:STR['rx_status']) { $script:scenario = ($script:scenario % 3) + 1; Set-Scenario $script:scenario }
     Dispatch $line
