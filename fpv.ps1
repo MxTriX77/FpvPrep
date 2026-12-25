@@ -49,7 +49,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.13'
+$VERSION = '2.14'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -2281,6 +2281,8 @@ function Dispatch([string]$line) {
     $low = $line.ToLower().Trim()
     try {
         if (-not $low) { return }
+        # an empty screen with the prompt on its first line, as cls does; the bound drone stays bound
+        if ($low -match $script:STR['rx_clear']) { if ($fancy) { Clear-Host }; return }
         if ($low -match $script:STR['rx_bind']) {
             $rest = $line.Trim().Substring($Matches[0].Length)
             $im = [regex]::Match($rest, '(?i)(^|\s)-' + (Opt 'info') + '(?=\s|$)'); $inf = $im.Success

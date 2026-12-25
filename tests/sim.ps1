@@ -835,6 +835,12 @@ $script:fc.baro = ''; $script:fc.flash = 0; $script:fc.cells = 0; $script:fc.vol
 $o = Line "$($C.bind) INF $($C.opt_info)"
 Check 'newer firmware: the same rows, with none / not connected where there is nothing' ($o.Contains("STM32H743, 168 $(T 'unit_mhz'), 44 C") -and $o.Contains("ICM42688P, $(T 'v_uncal')") -and $o.Contains("OCTOX8, $(T 'v_motors' 8)") -and (Has $o 'v_nobatt') -and $o -match "$(T 'kv_baro') \.+ $(T 'v_none')" -and $o -match "$(T 'kv_flash') \.+ $(T 'v_none')" -and $o.Contains((T 'v_of' '3.8' '16')) -and -not (Has $o 'kv_escs'))
 
+# ---------------------------------------------------------------- clear
+$n0 = $script:sent.Count; $who = $script:cur.id; $script:cleared = 0; $was = $fancy; $fancy = $true
+function Clear-Host { $script:cleared++ }
+$o = (Line $C.clear) + (Line 'cls'); $fancy = $was
+Check 'clear and cls empty the screen, print nothing, and the drone stays bound' ($script:cleared -eq 2 -and $o -eq '' -and $script:sent.Count -eq $n0 -and $script:cur.id -eq $who)
+
 # ---------------------------------------------------------------- the safety limit
 # everything the console ever sent must pass bf.ps1's own guard
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'bf.ps1'), [ref]$null, [ref]$null)

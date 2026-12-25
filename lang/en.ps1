@@ -16,6 +16,7 @@
     rx_horizon = '^(horizon([\s_]*bar)?)(\s+|$)'
     rx_help   = '^(help|\?)$'
     rx_status = '^(status)\b'
+    rx_clear = '^(clear|cls)$'
     rx_info = '^(info)$'
     rx_diff = '(^|\s)-?-?(diff|d)(\s|$)'
     rx_restore = '^(restore)$'
@@ -336,6 +337,7 @@
         @('rm NAME', 'remove a saved profile'),
         @('restore', 'put the drone back as it arrived'),
         @('radio', 'radio stick calibration'),
+        @('clear', 'clear the screen'),
         @('help / exit', '')
     )
     # ---- the lines tests\sim.ps1 types, so the same test runs in every language
@@ -344,6 +346,6 @@
         fix_ctl = 'set rates'; fix_all = 'set rates throttle'; set_thr = 'set throttle'; set_thr_edit = 'set throttle -m'; old_ctl = 'set controls'; fix_snd = 'set sound off'; snd_on = 'set sound on'; old_fix = 'fix controls'; set_name = 'set name'; sticks_on = 'set sticks on'; sticks_off = 'set sticks off'; sticks = 'set sticks'
         yaw_more = 'yaw more'; roll_more = 'roll more'; roll_less = 'roll less'; pr_less = 'pitch roll less'
         motors = 'motors'; motors_full = 'motors -3'; motors_quiet = 'motors -q'
-        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; info = 'info'; opt_info = '-info'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; bfset = 'bfset'; set_raw = 'set'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
+        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; clear = 'clear'; info = 'info'; opt_info = '-info'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; bfset = 'bfset'; set_raw = 'set'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
     }
 }
