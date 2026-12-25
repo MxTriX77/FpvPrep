@@ -58,6 +58,7 @@ function Sim-FC([string[]]$commands, [bool]$save) {
                     if ($n -eq 0) {
                         if ($fc.rates.thr_mid -ne '50') { $o += "set thr_mid = $($fc.rates.thr_mid)" }
                         if ($fc.rates.thr_expo -ne '0') { $o += "set thr_expo = $($fc.rates.thr_expo)" }
+                        if ($fc.rates.thr_hover -and $fc.rates.thr_hover -ne '50') { $o += "set thr_hover = $($fc.rates.thr_hover)" }
                         $o += "set roll_srate = $($fc.rates.roll_srate)"
                     } elseif ($fc.otherThr) { $o += "set thr_mid = $($fc.otherThr[0])"; $o += "set thr_expo = $($fc.otherThr[1])" }
                     $o += ''

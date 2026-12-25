@@ -221,7 +221,7 @@
     # ---- set controls -m: the editor
     r_edit = 'SET  //  CONTROLS BY HAND'
     ed_title = 'CONTROLS BY HAND'; ed_pidtitle = 'PID BY HAND'; r_pidedit = 'PID  //  BY HAND'
-    ed_thrtitle = 'THROTTLE CURVE BY HAND'; r_thredit = 'THROTTLE  //  BY HAND'; ed_thrmid = 'throttle mid'; ed_threxpo = 'throttle expo'
+    ed_thrtitle = 'THROTTLE CURVE BY HAND'; r_thredit = 'THROTTLE  //  BY HAND'; ed_thrmid = 'throttle mid'; ed_thrhover = 'throttle hover'; ed_threxpo = 'throttle expo'
     ed_expo = '{0}, expo'
     ed_target = 'write to'
     ed_drone = 'this drone only'
@@ -240,7 +240,9 @@
     r_thr = 'THROTTLE  //  {0}'
     s_readthr = 'reading the throttle curve'
     f_nothr = 'throttle curve not found in the config'
-    f_thrnewer = 'Betaflight {0} has a different throttle curve: ours could halve full power. throttle not touched'
+    f_thrnewer = 'Betaflight {0}: this tool does not know its throttle curve. throttle not touched'
+    f_thrtop = 'full stick would give only {0} % power. thr_mid 100 needs thr_hover 100'
+    f_bfhover = 'the curve of {0} is kept in thr_mid and thr_expo, it has no thr_hover'
     kv_thr = 'throttle curve'
     # ---- set liftoff N
     rx_liftoff = '^(lift[\s-]*off)(\s+|$)'

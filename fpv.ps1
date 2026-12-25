@@ -48,7 +48,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.11.1'
+$VERSION = '2.12'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -277,11 +277,16 @@ function Read-Drone([switch]$AfterReboot, [switch]$Health) {
     $id = ([regex]::Match($diff, 'mcu_id (\w{8})')).Groups[1].Value
     # the throttle curve each drone held when last read (after a write too): set liftoff converts
     # the pilot's stick number on the curve the drone actually flew with
-    if ($id -and $null -ne $vals['thr_mid'] -and $null -ne $vals['thr_expo']) { $script:seenThr[$id] = @([int]$vals['thr_mid'], [int]$vals['thr_expo']) }
+    $held = Thr-Get $vals; if ($id -and $held) { $script:seenThr[$id] = $held }
 
     $fw = ([regex]::Match($diff, 'Betaflight / \S+ \(\S+\) (\S+)')).Groups[1].Value
-    # Betaflight 2025.12 and later: thr_hover, and another throttle curve behind the same two numbers
-    if ($id) { $script:thrNewer[$id] = ''; if ($null -ne $vals['thr_hover'] -or $fw -match '^20\d\d\.') { $script:thrNewer[$id] = $(if ($fw) { $fw } else { '(?)' }) } }
+    # which of the two throttle curves this drone has; a version not checked is kept by its name
+    if ($id) {
+        $hov = $null -ne $vals['thr_hover']
+        if ($hov -and $fw -match '^(2025\.12|2026\.6)\.') { $script:thrKind[$id] = 'newer' }
+        elseif (-not $hov -and $fw -notmatch '^20\d\d\.') { $script:thrKind[$id] = 'older' }
+        else { $script:thrKind[$id] = $(if ($fw) { $fw } else { '(?)' }) }
+    }
 
     return @{
         head  = $head; diff = $diff; vals = $vals; otherThr = $otherThr
@@ -332,20 +337,41 @@ function Wanted([string]$name, [string]$id) {
 # The throttle curve a type flies with: its own (or a per-drone file's), else the standard start
 # curve. @(mid, expo), or nothing when neither names one.
 $script:seenThr = @{}
-# The curves here are worked out with the Betaflight 4.5 formula. From 2025.12 on, the firmware bends
-# the curve through a hover point (thr_mid, thr_hover): thr_mid 100 with thr_hover 50 then gives 50 %
-# power at FULL stick. So on such a drone nothing writes or judges the throttle curve (user,
-# 2026-12-19: "Block it"); only restore may put back what it arrived with. True when refused.
-$script:thrNewer = @{}
+# Betaflight has two throttle curves. Up to 4.5 it is thr_mid and thr_expo. From 2025.12 on the curve
+# is bent through a hover point (thr_mid on the stick, thr_hover in power), and the same two numbers
+# mean something else: thr_mid 100 with thr_hover 50 gives 50 % power at FULL stick. A curve here is
+# @(mid, expo) for the older kind and @(mid, expo, hover) for the newer. A type's curve is kept in the
+# older numbers (the newer only when typed by hand on such a drone), every step is worked out on them,
+# and Thr-For turns it into the drone's own kind just before it is written. The newer kind was checked
+# in the source of 2025.12.1, 2025.12.2 and 2026.6.0-rc2; any other version is refused.
+$script:thrKind = @{}   # by drone id: 'older', 'newer', or the version that is not known
+function Thr-Newer([string]$id) { return ($script:thrKind[$id] -eq 'newer') }
 function Thr-Refused([string]$id) {
-    if (-not $script:thrNewer[$id]) { return $false }
-    Fail (T 'f_thrnewer' $script:thrNewer[$id])
+    if ($script:thrKind[$id] -in $null, 'older', 'newer') { return $false }
+    Fail (T 'f_thrnewer' $script:thrKind[$id])
     return $true
 }
+# The curve named by a set of values, or nothing; as text (mid / expo, or mid / hover / expo); as settings
+function Thr-Get($h) {
+    if ($null -eq $h['thr_mid'] -or $null -eq $h['thr_expo']) { return }
+    if ($null -ne $h['thr_hover']) { return @([int]$h['thr_mid'], [int]$h['thr_expo'], [int]$h['thr_hover']) }
+    return @([int]$h['thr_mid'], [int]$h['thr_expo'])
+}
+function Thr-Text($c) { if ($c.Count -gt 2) { return "$($c[0]) / $($c[2]) / $($c[1])" }; return "$($c[0]) / $($c[1])" }
+function Thr-Plan($c) {
+    $p = [ordered]@{ thr_mid = $c[0] }; if ($c.Count -gt 2) { $p['thr_hover'] = $c[2] }; $p['thr_expo'] = $c[1]
+    return $p
+}
 function Thr-Of([string]$name, [string]$id) {
-    foreach ($h in @((Wanted $name $id).want, (Read-Settings $stdFile))) {
-        if ($h.Contains('thr_mid') -and $h.Contains('thr_expo')) { return @([int]$h['thr_mid'], [int]$h['thr_expo']) }
-    }
+    foreach ($h in @((Wanted $name $id).want, (Read-Settings $stdFile))) { $c = Thr-Get $h; if ($c) { return $c } }
+}
+# Keeps a curve with the type; one in the older numbers takes a typed thr_hover out of the profile
+function Save-Curve([string]$name, $c) { Save-Preset $name (Thr-Plan $c); if ($c.Count -lt 3) { Drop-Hover $name } }
+# Power at full stick, in %: always 100 on the older kind, less on the newer when thr_mid is 100
+function Thr-Top($c) { return [int]((Thr-Table @c)[-1] / 10) }
+function Drop-Hover([string]$name) {
+    $file = Join-Path $presets "$name.txt"
+    Set-Content $file @(Get-Content $file -Encoding UTF8 | Where-Object { $_ -notmatch '^\s*set thr_hover = ' }) -Encoding utf8
 }
 # A confirmed change always becomes part of the type's saved settings: no question asked
 function Remember([string]$name, $add) {
@@ -751,12 +777,17 @@ function Do-Fix([string]$rest) {
         # the throttle curve only: the profile's (or a per-drone file's), else the standard start
         # curve, the same for every type until its lift-off is known (user, 2026-12-17: "i use this
         # set throttle for all drones")
-        foreach ($k in 'thr_mid', 'thr_expo') { if ($w.want.Contains($k)) { $todo[$k] = $w.want[$k] } }
-        if (-not $todo.Count) { $sc = Read-Settings $stdFile; foreach ($k in 'thr_mid', 'thr_expo') { if ($sc.Contains($k)) { $todo[$k] = $sc[$k] } } }
-        if ($todo.Count) {
-            $tm = $d.vals['thr_mid']; if ($todo.Contains('thr_mid')) { $tm = $todo['thr_mid'] }
-            $te = $d.vals['thr_expo']; if ($todo.Contains('thr_expo')) { $te = $todo['thr_expo'] }
-            Kv (T 'kv_thr') "$($d.vals['thr_mid']) / $($d.vals['thr_expo']) -> $tm / $te"
+        $tc = Thr-Of $name $id
+        $one = @('thr_mid', 'thr_expo' | Where-Object { $w.want.Contains($_) })
+        if ($one.Count -eq 1 -and -not (Thr-Newer $id)) {   # a hand-made profile naming one number: only that one
+            $todo[$one[0]] = $w.want[$one[0]]
+            Kv (T 'kv_thr') "$($one[0]) $($d.vals[$one[0]]) -> $($todo[$one[0]])"
+        }
+        elseif ($tc) {
+            Thr-Band $name
+            $tc = Thr-For $tc (Thr-Newer $id)
+            $todo = Thr-Plan $tc
+            $held = Thr-Get $d.vals; if ($held) { Kv (T 'kv_thr') "$(Thr-Text $held) -> $(Thr-Text $tc)" }
         }
         else {
             Note (T 'n_nothrsaved' $NAME)
@@ -768,7 +799,7 @@ function Do-Fix([string]$rest) {
         # Always written in full, whether or not the drone already has the values: the command is
         # the decision (user, 2026-10-09: "write and apply rates regardless"). The throttle curve
         # is left out: that is set throttle.
-        foreach ($k in $w.want.Keys) { if ($k -notin 'thr_mid', 'thr_expo') { $todo[$k] = $w.want[$k] } }
+        foreach ($k in $w.want.Keys) { if ($k -notin 'thr_mid', 'thr_expo', 'thr_hover') { $todo[$k] = $w.want[$k] } }
         $level = Stiff-Level $name
         if ($level -ne 0 -and $null -ne $d.vals['p_roll']) {
             $pw = Pid-Wanted (Pid-Base $d $name) $level
@@ -1076,6 +1107,8 @@ function Edit-Check($fields) {
         $c = $fields | Where-Object { $_.key -eq "${a}_rc_rate" }; $m = $fields | Where-Object { $_.key -eq "${a}_srate" }
         if ($c -and $m -and [int]$m.text -le [int]$c.text) { return (T 'ed_bad_full' $m.label) }
     }
+    $h = @{}; foreach ($f in $fields) { $h[$f.key] = $f.text }
+    if ($null -ne $h['thr_hover']) { $top = Thr-Top (Thr-Get $h); if ($top -lt 100) { return (T 'f_thrtop' $top) } }
     return ''
 }
 # $only: the axes to show (yaw -m, pitch roll -m); none = all three (set controls -m)
@@ -1146,9 +1179,20 @@ function Thr-Band([string]$name) {
     $p = 0; if ($name) { $p = [int](Mark-Saved $name 'liftoff') }
     if ($p -gt 0) { $script:thrLift = 10 * $p; $script:thrCruise = [int][Math]::Round([Math]::Min(17 * $p, 10 * $p + 0.7 * (1000 - 10 * $p))) }
 }
-# The firmware's throttle table (same integer maths): power 0..1000 at stick 0, 10, .. 100 %
-function Thr-Table([int]$mid, [int]$expo) {
+# The firmware's throttle table: power 0..1000 at stick 0, 10, .. 100 % (older kind, same integer
+# maths), or at 12 even points (newer kind: two bends that meet at the hover point)
+function Thr-Table([int]$mid, [int]$expo, [int]$hover = -1) {
     $tbl = @()
+    if ($hover -ge 0) {
+        $tm = $mid / 100; $th = $hover / 100; $te = $expo / 100
+        for ($i = 0; $i -le 11; $i++) {
+            $x = $i / 11
+            if ($x -gt $tm) { $u = ($x - $tm) / (1 - $tm); $pw = $th + (1 - $th) * $u * (1 - $te * (1 - $u)) }
+            else { $u = 0; if ($tm -gt 0) { $u = $x / $tm }; $pw = $th * $u * (1 + $te * (1 - $u)) }
+            $tbl += [int][Math]::Round(1000 * $pw)
+        }
+        return $tbl
+    }
     for ($i = 0; $i -le 10; $i++) {
         $tmp = 10 * $i - $mid; $y = 1
         if ($tmp -gt 0) { $y = 100 - $mid } elseif ($tmp -lt 0) { $y = $mid }
@@ -1158,19 +1202,68 @@ function Thr-Table([int]$mid, [int]$expo) {
 }
 # Stick position, in %, where a table reaches a power
 function Thr-Stick($tbl, [double]$power) {
-    for ($i = 0; $i -lt 10; $i++) {
+    $n = $tbl.Count - 1
+    for ($i = 0; $i -lt $n; $i++) {
         if ($tbl[$i + 1] -ge $power) {
             $rise = $tbl[$i + 1] - $tbl[$i]
-            if ($rise -le 0) { return 10.0 * $i }
-            return 10.0 * $i + 10.0 * ($power - $tbl[$i]) / $rise
+            if ($rise -le 0) { return 100.0 * $i / $n }
+            return 100.0 * $i / $n + 100.0 / $n * ($power - $tbl[$i]) / $rise
         }
     }
     return 100.0
 }
 # Power, 0..1000, at a stick position in %: the firmware goes in straight lines between the points
 function Thr-Power($tbl, [double]$stick) {
-    $i = [Math]::Min(9, [Math]::Floor($stick / 10))
-    return $tbl[$i] + ($tbl[$i + 1] - $tbl[$i]) * ($stick - 10 * $i) / 10
+    $n = $tbl.Count - 1
+    $i = [Math]::Min($n - 1, [Math]::Floor($stick * $n / 100))
+    return $tbl[$i] + ($tbl[$i + 1] - $tbl[$i]) * ($stick - 100.0 * $i / $n) * $n / 100
+}
+# A curve in the drone's own kind. The other kind is matched, not copied: from a few near guesses, the
+# numbers are moved until no small move brings the two closer. What counts (Thr-Band first): the power
+# at each stick position, double from lift-off to cruise; the stick position of lift-off, also with
+# 10 % less and more cargo power; no nearly dead part there (under 3 % power per 10 % stick). Full
+# stick must stay full power.
+$thrMatched = @{}
+function Thr-For($c, [bool]$newer) {
+    if (($c.Count -gt 2) -eq $newer) { return $c }
+    $key = "$($c -join '/') $newer $thrLift/$thrCruise"
+    if ($script:thrMatched.Contains($key)) { return $script:thrMatched[$key] }
+    $src = Thr-Table @c
+    $at = @(); $goal = @(); $heavy = @()
+    for ($s = 5; $s -lt 100; $s += 5) { $q = Thr-Power $src $s; $at += $s; $goal += $q; $heavy += $(if ($q -ge 0.8 * $thrLift -and $q -le $thrCruise) { 2 } else { 1 }) }
+    $seg = 10; if ($newer) { $seg = 11 }
+    $cell = @($at | ForEach-Object { [int][Math]::Floor($_ * $seg / 100) }); $part = @(for ($k = 0; $k -lt $at.Count; $k++) { $at[$k] * $seg / 100 - $cell[$k] })
+    $loads = @($thrLift, (0.9 * $thrLift), (1.1 * $thrLift)); $lifts = @($loads | ForEach-Object { Thr-Stick $src $_ })
+    if ($newer) { $bend = [Math]::Min(100, [int](1.5 * $c[1])); $starts = @($c[0], $bend, $c[0]), @([int]$lifts[0], $bend, [int]($thrLift / 10)), @([int](0.8 * $lifts[0]), 70, [int](0.09 * $thrLift)) }
+    else { $starts = @([int](($c[0] + $c[2]) / 2), [int]($c[1] / 1.5)), @([int]$lifts[0], [int]($c[1] / 1.5)) }
+    $hs = @(0); if ($newer) { $hs = 0, -1, 1 }
+    $best = $null; $low = [double]::MaxValue; $seen = @{}
+    foreach ($start in $starts) { $near = $start; $bar = [double]::MaxValue
+    foreach ($step in 16, 8, 4, 2, 1) {
+        do {
+            $moved = $false; $mid0, $expo0, $hover0 = $near
+            foreach ($dm in 0, -1, 1) { foreach ($de in 0, -1, 1) { foreach ($dh in $hs) {
+                $try = @(($mid0 + $step * $dm), ($expo0 + $step * $de)); if ($newer) { $try += $hover0 + $step * $dh }
+                if (@($try | Where-Object { $_ -lt 0 -or $_ -gt 100 }).Count) { continue }
+                if ($newer -and $try[0] -eq 100 -and $try[2] -ne 100) { continue }
+                $tag = $try -join '/'; if ($seen.Contains($tag)) { continue }; $seen[$tag] = 1
+                $tt = Thr-Table @try; $sum = 0.0
+                for ($k = 0; $k -lt $at.Count; $k++) {
+                    $i = $cell[$k]; $gap = $heavy[$k] * ($tt[$i] + ($tt[$i + 1] - $tt[$i]) * $part[$k] - $goal[$k]) / 10
+                    $sum += $gap * $gap * $gap * $gap
+                }
+                for ($k = 0; $k -lt 3; $k++) { $gap = (Thr-Stick $tt $loads[$k]) - $lifts[$k]; if ($k -eq 0) { $gap *= 2 }; $sum += $gap * $gap * $gap * $gap }
+                for ($k = 0; $k -lt $seg; $k++) {
+                    $rise = ($tt[$k + 1] - $tt[$k]) * $seg / 100
+                    if ($rise -lt 3 -and $tt[$k + 1] -gt $loads[1] -and $tt[$k] -lt $thrCruise) { $sum += 1000 * (3 - $rise) }
+                }
+                if ($sum -lt $bar) { $bar = $sum; $near = $try; $moved = $true }
+            } } }
+        } while ($moved)
+    }
+    if ($bar -lt $low) { $low = $bar; $best = $near } }
+    $script:thrMatched[$key] = $best
+    return $best
 }
 # Regular flight on a table: @(punch, dullest) = the most and the least power (of 1000) any 10 %
 # of stick adds between lift-off and cruise. Dullest under 30 is a part that hardly answers.
@@ -1224,19 +1317,19 @@ function Do-ThrEdit {
     Kv (T 'kv_drone') "$NAME $id"
     if (Thr-Refused $id) { return }
     if ($null -eq $d.vals['thr_mid'] -or $null -eq $d.vals['thr_expo']) { Fail (T 'f_nothr'); return }
-    $fields = @(
-        @{ key = 'thr_mid'; group = 'thr'; label = (T 'ed_thrmid'); unit = ''; mul = 1; step = 5; min = 0; max = 100; text = "$([int]$d.vals['thr_mid'])" },
-        @{ key = 'thr_expo'; group = 'thr'; label = (T 'ed_threxpo'); unit = ''; mul = 1; step = 5; min = 0; max = 100; text = "$([int]$d.vals['thr_expo'])" })
+    $held = Thr-Get $d.vals; $now = Thr-Plan $held
+    $fields = @($now.Keys | ForEach-Object { @{ key = $_; group = 'thr'; label = (T "ed_$($_ -replace '_')"); unit = ''; mul = 1; step = 5; min = 0; max = 100; text = "$($now[$_])" } })
     $r = Edit-Screen $fields "$NAME $id" $NAME (T 'ed_thrtitle')
     if ($null -eq $r) { Note (T 'n_nothing'); return }
-    $plan = [ordered]@{ thr_mid = [int]$fields[0].text; thr_expo = [int]$fields[1].text }
-    Kv (T 'kv_thr') "$([int]$d.vals['thr_mid']) / $([int]$d.vals['thr_expo']) -> $($plan.thr_mid) / $($plan.thr_expo)"
+    $plan = [ordered]@{}; foreach ($f in $fields) { $plan[$f.key] = [int]$f.text }
+    $typed = Thr-Get $plan
+    Kv (T 'kv_thr') "$(Thr-Text $held) -> $(Thr-Text $typed)"
     $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
     if (-not (Write-And-Verify $name $id $plan @())) {
         Log "$name $id throttle edit NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
     }
-    if ($r.toProfile) { Remember $name $plan } else { Ok (T 'ok_drone_only') }
+    if ($r.toProfile) { Save-Curve $name $typed; Ok (T 'ok_remembered' $NAME) } else { Ok (T 'ok_drone_only') }
     Log "$name $id throttle edit profile=$($r.toProfile) $(Pairs $plan)"
     Write-Host ''
     Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
@@ -1288,27 +1381,28 @@ function Do-Throttle([int]$dir, [int]$times) {
     if (Thr-Refused $id) { return }
     if ($null -eq $d.vals['thr_mid'] -or $null -eq $d.vals['thr_expo']) { Fail (T 'f_nothr'); return }
 
-    $has = "$($d.vals['thr_mid']) / $($d.vals['thr_expo'])"
-    $mid = [int]$d.vals['thr_mid']; $expo = [int]$d.vals['thr_expo']
+    $held = Thr-Get $d.vals
     # from the type's curve (its own, else the standard start curve), whatever this drone holds:
-    # set throttle first is not needed
-    $tc = Thr-Of $name $id
-    if ($tc) { $mid, $expo = $tc }
+    # set throttle first is not needed. The step is taken on the older numbers, then written in the
+    # drone's own kind
+    $tc = Thr-Of $name $id; if (-not $tc) { $tc = $held }
     Thr-Band $name
+    $mid, $expo = Thr-For $tc $false
     $nm, $ne = Thr-Next $mid $expo $dir $times
 
     if ($nm -eq $mid -and $ne -eq $expo) { Note (T 'n_limit' (T 'kv_thr')); return }
-    Kv (T 'kv_thr') "$has -> $nm / $ne"
+    $to = Thr-For @($nm, $ne) (Thr-Newer $id)
+    Kv (T 'kv_thr') "$(Thr-Text $held) -> $(Thr-Text $to)"
 
-    # no question, as with the axes: the opposite word goes back. Always both values, so the
-    # profile's curve is complete on its own.
-    $plan = [ordered]@{ thr_mid = $nm; thr_expo = $ne }
+    # no question, as with the axes: the opposite word goes back. Always the whole curve, so the
+    # profile's is complete on its own.
+    $plan = Thr-Plan $to
     $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
     if (-not (Write-And-Verify $name $id $plan @())) {
         Log "$name $id throttle NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
     }
-    Remember $name $plan
+    Save-Curve $name @($nm, $ne); Ok (T 'ok_remembered' $NAME)
     Log "$name $id throttle $(Pairs $plan)"
     Write-Host ''
     Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
@@ -1353,11 +1447,10 @@ function Do-Liftoff([string]$rest, [string]$name) {
     $tc = Thr-Of $name ''
     $flown = $tc; if ($who -and $script:seenThr[$script:cur.id]) { $flown = $script:seenThr[$script:cur.id] }
     if (-not $flown) { Fail (T 'f_pnothr'); return }
-    $mid, $expo = $flown
-    $p = [int][Math]::Round((Thr-Power (Thr-Table $mid $expo) $at) / 10)
+    $p = [int][Math]::Round((Thr-Power (Thr-Table @flown) $at) / 10)
     if ($p -lt 1) { $p = 1 }
     Kv (T 'kv_drone') "$NAME$who"
-    Kv (T 'kv_thr') "$mid / $expo"
+    Kv (T 'kv_thr') (Thr-Text $flown)
     $old = Mark-Saved $name 'liftoff'
     $was = ''; if ($old) { $was = "$(T 'v_power' $old) -> " }
     Kv (T 'kv_liftoff') "$at % $(T 'v_stick') = $was$(T 'v_power' $p)"
@@ -1366,16 +1459,19 @@ function Do-Liftoff([string]$rest, [string]$name) {
     # to be safe for the first flight), or one whose curve puts it outside the pilot's 30-45, gets a
     # fitted curve; a curve of its own in range is the pilot's tuning and stays.
     if ($tc) {
-        $lift = [int][Math]::Round((Thr-Stick (Thr-Table $tc[0] $tc[1]) (10 * $p)))
-        $sc = Read-Settings $stdFile
-        $onStart = "$($tc[0])/$($tc[1])" -eq "$($sc['thr_mid'])/$($sc['thr_expo'])"
+        # shown in the numbers of the drone on the cable (offline: those of the profile)
+        Thr-Band $name
+        $newer = $tc.Count -gt 2; if ($who) { $newer = Thr-Newer $script:cur.id }
+        $own = Thr-For $tc $newer
+        $lift = [int][Math]::Round((Thr-Stick (Thr-Table @own) (10 * $p)))
+        $onStart = "$tc" -eq "$(Thr-Get (Read-Settings $stdFile))"
         if ($onStart -or $lift -lt 30 -or $lift -gt 45) {
-            Thr-Band $name
             $fit = Thr-Fit $p
             if ($fit) {
-                Save-Preset $name ([ordered]@{ thr_mid = $fit[0]; thr_expo = $fit[1] })
-                Kv (T 'kv_thr') "$($tc[0]) / $($tc[1]) -> $($fit[0]) / $($fit[1])" 'Yellow'
-                Kv (T 'kv_liftat') "$lift -> $([int][Math]::Round($fit[3] / 10)) % $(T 'v_stick')"
+                $fit = @($fit[0], $fit[1]); $to = Thr-For $fit $newer
+                Save-Curve $name $fit
+                Kv (T 'kv_thr') "$(Thr-Text $own) -> $(Thr-Text $to)" 'Yellow'
+                Kv (T 'kv_liftat') "$lift -> $([int][Math]::Round((Thr-Stick (Thr-Table @to) (10 * $p)))) % $(T 'v_stick')"
                 Note (T 'n_setthr')
             } else { Warn (T 'w_nofit' $lift) }
         } else { Kv (T 'kv_liftat') "$lift % $(T 'v_stick')" }
@@ -1418,12 +1514,12 @@ function Do-ProfileTune([string]$name, [string]$what) {
         # the profile's curve, else the standard start curve its drones get from set throttle
         $tc = Thr-Of $name ''
         if (-not $tc) { Fail (T 'f_pnothr'); return }
-        $mid, $expo = $tc
         Thr-Band $name
+        $mid, $expo = Thr-For $tc $false
         $nm, $ne = Thr-Next $mid $expo $dir $times
         if ($nm -eq $mid -and $ne -eq $expo) { Note (T 'n_limit' (T 'kv_thr')); return }
-        Kv (T 'kv_thr') "$mid / $expo -> $nm / $ne"
-        $plan['thr_mid'] = $nm; $plan['thr_expo'] = $ne
+        Kv (T 'kv_thr') "$(Thr-Text $tc) -> $nm / $ne"
+        $plan['thr_mid'] = $nm; $plan['thr_expo'] = $ne; Drop-Hover $name
     }
     else {
         $axes = @(); foreach ($a in 'yaw', 'pitch', 'roll') { if ($low -match $script:STR["rx_$a"]) { $axes += $a } }
@@ -1628,7 +1724,7 @@ pitch_expo pitch_rate_limit pitch_rc_rate pitch_srate profile_name quickrates_rc
 rc_smoothing_auto_factor rc_smoothing_auto_factor_throttle rc_smoothing_debug_axis rc_smoothing_feedforward_cutoff
 rc_smoothing_setpoint_cutoff rc_smoothing_throttle_cutoff roll_expo roll_rate_limit roll_rc_rate roll_srate
 rpm_filter_fade_range_hz rpm_filter_harmonics rpm_filter_lpf_hz rpm_filter_min_hz rpm_filter_q rpm_filter_weights thr_corr_angle
-thr_corr_value thr_expo thr_mid throttle_boost throttle_boost_cutoff throttle_limit_percent throttle_limit_type tpa_breakpoint
+thr_corr_value thr_expo thr_hover thr_mid throttle_boost throttle_boost_cutoff throttle_limit_percent throttle_limit_type tpa_breakpoint
 tpa_low_always tpa_low_breakpoint tpa_low_rate tpa_mode tpa_rate vbat_sag_compensation vbat_sag_lpf_period yaw_deadband yaw_expo
 yaw_lowpass_hz yaw_rate_limit yaw_rc_rate yaw_srate
 osd_ah_invert osd_ah_max_pit osd_ah_max_rol osd_ah_pos osd_ah_sbar_pos osd_alt_alarm osd_altitude_pos
@@ -1656,15 +1752,23 @@ $BFOWN = 'craft_name', 'pilot_name'
 # are kept whole, as pid -m and throttle -m do, because the rest of the tool steps from whole sets.
 function Bf-Keep([string]$name, [string]$key, [string]$val, $have) {
     $add = [ordered]@{}
-    $set = @(); if ($pidKeys -contains $key) { $set = $pidKeys } elseif ($key -in 'thr_mid', 'thr_expo') { $set = 'thr_mid', 'thr_expo' }
+    $set = @(); if ($pidKeys -contains $key) { $set = $pidKeys } elseif ($key -match '^thr_(mid|expo|hover)$') { $set = 'thr_mid', 'thr_hover', 'thr_expo' }
     foreach ($k in $set) { if ($null -ne $have[$k]) { $add[$k] = $have[$k] } }
     $add[$key] = $val
     Save-Preset $name $add
+    if ($add.Contains('thr_mid') -and -not $add.Contains('thr_hover')) { Drop-Hover $name }
     if ($pidKeys -contains $key) { Set-Stiff-Level $name 0 }
     # an earlier "set horizon" / "set sticks" choice would write over the value just typed
     $mark = ''; if ($key -eq 'osd_ah_pos') { $mark = 'horizon' } elseif ($key -match '^osd_stick_overlay_') { $mark = 'sticks' }
     if ($mark) { $file = Join-Path $presets "$name.txt"; Set-Content $file @(Get-Content $file -Encoding UTF8 | Where-Object { $_ -notmatch "^# ${mark}:" }) -Encoding utf8 }
     Ok (T 'ok_remembered' $name.ToUpper())
+}
+# One number of a newer throttle curve: refused when full stick would no longer be full power
+function Bf-Top([string]$key, [string]$val, $have) {
+    if ($key -notmatch '^thr_(mid|expo|hover)$' -or $null -eq $have['thr_hover']) { return $false }
+    $h = @{ thr_mid = $have['thr_mid']; thr_expo = $have['thr_expo']; thr_hover = $have['thr_hover'] }; $h[$key] = $val
+    $top = Thr-Top (Thr-Get $h); if ($top -ge 100) { return $false }
+    Fail (T 'f_thrtop' $top); return $true
 }
 # The value as typed, checked against the one in place. The firmware reads a mistyped number
 # ("4O") as 4 and a word as 0 without a complaint, so that is caught here. $false: refused, said so.
@@ -1715,9 +1819,13 @@ function Do-Bfset([string]$rest) {
             if (-not $typed.Count) { Fail (T 'f_bfpid' $NAME); return }
             $have = Pid-Wanted $typed (Stiff-Level $name)
         }
-        elseif ($key -in 'thr_mid', 'thr_expo') { $tc = Thr-Of $name ''; if ($tc) { $have = @{ thr_mid = $tc[0]; thr_expo = $tc[1] } } }
+        elseif ($key -match '^thr_(mid|expo|hover)$') {
+            $tc = Thr-Of $name ''; if ($tc) { $have = Thr-Plan $tc }
+            if ($key -eq 'thr_hover' -and -not $have.Contains('thr_hover')) { Fail (T 'f_bfhover' $NAME); return }
+        }
         $old = '-'; if ($null -ne $have[$key]) { $old = "$($have[$key])" }
         $val = Bf-Value $key $val $old; if ($val -eq $false) { return }
+        if (Bf-Top $key $val $have) { return }
         Kv $key "$old -> $val"
         if ($key -match '^(vbat_sag_compensation|throttle_limit_)') { Warn (T 'w_bfpower') }
         Bf-Keep $name $key $val $have
@@ -1739,9 +1847,10 @@ function Do-Bfset([string]$rest) {
     $NAME = $type.ToUpper()
     Kv (T 'kv_drone') "$NAME $id"
     if ($null -eq $d.vals[$key]) { Fail (T 'f_bfabsent' $key); return }
-    if ($key -in 'thr_mid', 'thr_expo' -and (Thr-Refused $id)) { return }
+    if ($key -match '^thr_(mid|expo|hover)$' -and (Thr-Refused $id)) { return }
     if ($key -match '^(roll|pitch|yaw)_(rc_rate|srate|expo)$' -and "$($d.vals['rates_type'])" -ne 'ACTUAL') { Fail (T 'f_notactual' $d.vals['rates_type']); return }
     $val = Bf-Value $key $val $d.vals[$key]; if ($val -eq $false) { return }
+    if (Bf-Top $key $val $d.vals) { return }
     Kv $key "$($d.vals[$key]) -> $val"
     if ($key -match '^(vbat_sag_compensation|throttle_limit_)') { Warn (T 'w_bfpower') }
     if ($BFOWN -contains $key) { $pos = $d.vals["osd_${key}_pos"]; if ($null -ne $pos -and (([int]$pos) -band 0x3800) -eq 0) { Warn (T 'w_name_hidden') } }
@@ -1793,7 +1902,7 @@ function Do-Status {
 # ---------------------------------------------------------------- status -diff, restore
 # What the tool can change on a drone, and so what is compared with how the drone arrived.
 $trackKeys = @('rates_type') + @('roll', 'pitch', 'yaw' | ForEach-Object { "${_}_rc_rate"; "${_}_srate"; "${_}_expo" }) +
-             'thr_mid', 'thr_expo', 'p_roll', 'i_roll', 'd_roll', 'd_min_roll', 'p_pitch', 'i_pitch', 'd_pitch', 'd_min_pitch', 'p_yaw', 'i_yaw',
+             'thr_mid', 'thr_hover', 'thr_expo', 'p_roll', 'i_roll', 'd_roll', 'd_min_roll', 'p_pitch', 'i_pitch', 'd_pitch', 'd_min_pitch', 'p_yaw', 'i_yaw',
              'deadband', 'yaw_deadband', 'rc_smoothing_auto_factor', 'vbat_sag_compensation', 'feedforward_transition', 'feedforward_jitter_factor', 'feedforward_boost',
              'osd_stick_overlay_left_pos', 'osd_stick_overlay_right_pos', 'osd_stick_overlay_radio_mode', 'osd_ah_pos', 'craft_name'
 # The values of a config listing, taken from its active PID profile and active rate profile
@@ -1836,15 +1945,18 @@ function Orig-Add($d, $keys) {
 }
 function Orig-Values([string]$id) {
     $file = Join-Path $quads "orig_$id.txt"
-    if (Test-Path $file) { return (Read-Settings $file) }
     $before = @(Get-ChildItem $quads -Filter "*_${id}_before.txt" | Sort-Object LastWriteTime | Select-Object -First 1)
-    if (-not $before.Count) { return $null }
-    $v = Config-Values (Get-Content $before[0].FullName -Encoding UTF8)
-    $h = [ordered]@{}; foreach ($k in $trackKeys) { if ($null -ne $v[$k]) { $h[$k] = $v[$k] } }
+    $v = @{}; if ($before.Count) { $v = Config-Values (Get-Content $before[0].FullName -Encoding UTF8) }
+    if (Test-Path $file) { $h = Read-Settings $file }
+    elseif ($before.Count) { $h = [ordered]@{}; foreach ($k in $trackKeys) { if ($null -ne $v[$k]) { $h[$k] = $v[$k] } } }
+    else { return $null }
+    # a record made before this tool knew thr_hover: the first listing has it, unless it was at the
+    # firmware's default, 50
+    if ((Thr-Newer $id) -and -not $h.Contains('thr_hover')) { $h['thr_hover'] = $(if ($null -ne $v['thr_hover']) { $v['thr_hover'] } else { '50' }) }
     return $h
 }
 # The rows of the comparison: a label, the settings behind it, and how to show their values
-function Diff-Rows {
+function Diff-Rows([bool]$hover) {
     $rows = @()
     $dps = (T 'unit_dps')
     $vis = { param($v) if ((([int]$v) -band 0x3800) -ne 0) { (T 'w_on').ToLower() } else { (T 'w_off').ToLower() } }
@@ -1853,7 +1965,8 @@ function Diff-Rows {
         $rows += @{ label = (T 'kv_rates' $label); keys = @("${a}_rc_rate", "${a}_srate"); show = { param($h, $k) "$([int]$h[$k[0]] * 10) / $([int]$h[$k[1]] * 10) $dps" }.GetNewClosure() }
         $rows += @{ label = (T 'ed_expo' $label); keys = @("${a}_expo"); show = { param($h, $k) "$($h[$k[0]])" } }
     }
-    $rows += @{ label = (T 'kv_thr'); keys = @('thr_mid', 'thr_expo'); show = { param($h, $k) "$($h[$k[0]]) / $($h[$k[1]])" }; kind = 'thr' }
+    $tk = @('thr_mid', 'thr_expo'); if ($hover) { $tk = @('thr_mid', 'thr_hover', 'thr_expo') }
+    $rows += @{ label = (T 'kv_thr'); keys = $tk; show = { param($h, $k) (($k | ForEach-Object { $h[$_] }) -join ' / ') }; kind = 'thr' }
     foreach ($a in 'roll', 'pitch') { $rows += @{ label = (T 'df_pid4' (T "ax_$a").ToLower()); keys = @("p_$a", "i_$a", "d_$a", "d_min_$a"); show = { param($h, $k) (($k | ForEach-Object { $h[$_] }) -join ' / ') }; kind = 'pid' } }
     $rows += @{ label = (T 'df_pid2' (T 'ax_yaw').ToLower()); keys = @('p_yaw', 'i_yaw'); show = { param($h, $k) "$($h[$k[0]]) / $($h[$k[1]])" } }
     $rows += @{ label = (T 'df_deadband'); keys = @('deadband', 'yaw_deadband'); show = { param($h, $k) "$($h[$k[0]]) / $($h[$k[1]])" } }
@@ -1871,7 +1984,7 @@ function Raw-Rows($h) {
 }
 # In words, where the change is a whole number of the tool's own steps: "2 x softer"
 function Diff-Steps($row, $orig, $now) {
-    if ($row.kind -eq 'thr' -and $null -ne $orig['thr_mid'] -and $null -ne $now['thr_mid']) {
+    if ($row.kind -eq 'thr' -and $row.keys.Count -eq 2 -and $null -ne $orig['thr_mid'] -and $null -ne $now['thr_mid']) {
         # walk the tool's own steps from the arrival curve; a match within 10 steps is said in words
         $to = "$($now['thr_mid'])/$($now['thr_expo'])"
         foreach ($dir in 1, -1) {
@@ -1901,7 +2014,7 @@ function Diff-Steps($row, $orig, $now) {
 }
 # Compares the drone with how it arrived. Returns the rows with .old, .new and .changed filled in.
 function Diff-Compare($d, $orig) {
-    $rows = @(Diff-Rows) + @(Raw-Rows $orig)
+    $rows = @(Diff-Rows ($null -ne $d.vals['thr_hover'])) + @(Raw-Rows $orig)
     foreach ($r in $rows) {
         $known = -not @($r.keys | Where-Object { $null -eq $orig[$_] -or $null -eq $d.vals[$_] }).Count
         $r.known = $known; $r.changed = $false
@@ -1943,7 +2056,7 @@ function Do-Profile([string]$name, [bool]$diff) {
     if (-not (Test-Path $file)) { Fail (T 'f_nopreset' $NAME); return }
     $own = Read-Settings $file; $std = Read-Settings $stdFile
     $rows = @()
-    foreach ($r in (@(Diff-Rows) + @(Raw-Rows $own))) {
+    foreach ($r in (@(Diff-Rows ($own.Contains('thr_hover'))) + @(Raw-Rows $own))) {
         if (@($r.keys | Where-Object { $null -eq $own[$_] }).Count) { continue }
         $r.new = & $r.show $own $r.keys; $r.old = '-'; $r.changed = $false
         if ($diff) {

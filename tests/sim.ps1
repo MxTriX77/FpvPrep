@@ -648,34 +648,98 @@ $o = Line $C.set_thr_edit
 Check 'set throttle -m opens the throttle editor' ($script:opened -contains 'thr_expo=40' -and (Val 'thr_expo') -eq '55')
 $script:typed = @{}
 
-# ---------------------------------------------------------------- a newer firmware with another throttle curve
-# Betaflight 2025.12 and later have thr_hover and work the curve out another way: nothing here may
-# write or judge a curve on such a drone. Arrival values and the rest of the tool stay available.
+# ---------------------------------------------------------------- the newer Betaflight's throttle curve
+# From 2025.12 on the curve has a third number, thr_hover, and the older two mean something else. The
+# type's curve stays in the older numbers; the drone gets the closest curve of its own kind.
+$real = '2026.6.0-rc2 Sep  9 2026 / 18:26:35 (norevision) MSP API: 1.48'
+function New-Newer([string]$id, [string]$craft) { $f = New-FC $id $craft; $f.fw = $real; $f.rates.thr_hover = '50'; return $f }
+function Curve3 { return "$(Val 'thr_mid') / $(Val 'thr_hover') / $(Val 'thr_expo')" }
+Check 'the newer curve is worked out as the firmware does (numbers done by hand)' (((Thr-Table 30 70 22) -join ' ') -match '^0 99 170 213 246 298 369 45[89] 566 692 837 1000$' -and (Thr-Table 100 25 50)[-1] -eq 500 -and ((Thr-Table 50 0 50) -join ' ') -eq '0 91 182 273 364 455 545 636 727 818 909 1000')
+foreach ($p in 25, 30, 39, 50, 62) {
+    $script:thrLift = 10 * $p; $script:thrCruise = [int][Math]::Round([Math]::Min(17 * $p, 10 * $p + 0.7 * (1000 - 10 * $p)))
+    $f = Thr-Fit $p; $ok = $true
+    foreach ($crv in @(@($f[0], $f[1]), (Thr-Next $f[0] $f[1] 1 1), (Thr-Next $f[0] $f[1] -1 1))) {
+        $was = Thr-Table @crv; $n = Thr-For $crv $true; $now = Thr-Table @n
+        if ($now[-1] -ne 1000 -or [Math]::Abs((Thr-Stick $was (10 * $p)) - (Thr-Stick $now (10 * $p))) -gt 1.5) { $ok = $false }
+        for ($s = 0; $s -le 100; $s += 2) { if ([Math]::Abs((Thr-Power $was $s) - (Thr-Power $now $s)) -gt 40) { $ok = $false } }
+    }
+    Check "lift-off at $p % power: fitted, softer and stiffer keep lift-off, power and full stick on the newer curve" $ok
+}
 Set-Content (Join-Path $data 'presets\NFW.txt') -Encoding utf8 -Value @('# rates and a curve', 'set roll_srate = 25', 'set thr_mid = 100', 'set thr_expo = 48')
-$script:fc = New-FC 'abab99990000222233334444' 'NFW20'
-$script:fc.fw = '2026.6.0-rc2 Sep  9 2026 / 18:26:35 (norevision) MSP API: 1.48'; $script:fc.rates.thr_hover = '50'
-$o = Line "$($C.bind) NFW"; $was = Preset 'NFW'; $no = (T 'f_thrnewer' '2026.6.0-rc2'); $n0 = $script:saves
-$script:typed = @{ thr_expo = '55' }; $script:toProfile = $true; $script:opened = @()
-foreach ($cmd in $C.set_thr, $C.thr_softer, $C.thr_sharper, $C.thr_edit, $C.set_thr_edit, "$($C.liftoff) 35", "$($C.bfset) thr_mid=90", "$($C.bfset) thr_expo=30") {
+$script:fc = New-Newer 'abab99990000222233334444' 'NFW20'
+$o = Line "$($C.bind) NFW"; $was = Preset 'NFW'; Thr-Band 'NFW'; $w3 = Thr-Text (Thr-For @(100, 48) $true)
+$n0 = $script:sent.Count; $o = Line $C.fix_ctl
+Check 'newer firmware: set rates leaves all three numbers alone' ((Val 'roll_srate') -eq '25' -and (Curve3) -eq '50 / 50 / 0' -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set thr_'))
+$o = Line $C.set_thr
+Check 'newer firmware: set throttle writes the type''s curve in the drone''s own numbers' ((Curve3) -eq $w3 -and $o.Contains("50 / 50 / 0 -> $w3") -and $o.Contains((T 'done_thr')) -and (Preset 'NFW') -eq $was)
+Check 'newer firmware: full stick is full power' ((Thr-Table ([int](Val 'thr_mid')) ([int](Val 'thr_expo')) ([int](Val 'thr_hover')))[-1] -eq 1000)
+$o = Line $C.diff
+Check 'newer firmware: status -diff shows the arrival curve and the new one' ($o.Contains("50 / 50 / 0 ->  $w3"))
+$o = Line $C.restore @('y')
+Check 'newer firmware: restore puts all three numbers back' ((Curve3) -eq '50 / 50 / 0')
+# a record from before the tool knew thr_hover
+$of = Join-Path $data 'quads\orig_abab9999.txt'; Set-Content $of @(Get-Content $of | Where-Object { $_ -notmatch 'thr_hover' }) -Encoding utf8
+$o = Line $C.set_thr; $o = Line $C.restore @('y')
+Check 'newer firmware: an older arrival record without thr_hover is restored in full too' ((Curve3) -eq '50 / 50 / 0' -and -not ((Get-Content $of -Raw) -match 'thr_hover = (?!50)'))
+$script:fc.rates.roll_srate = '15'; $o = Line $C.fix_all
+Check 'newer firmware: set rates throttle writes both' ((Val 'roll_srate') -eq '25' -and (Curve3) -eq $w3)
+# a new type, from its first flight: lift-off read on the builder's straight curve
+$script:fc = New-Newer 'acac99990000222233335555' 'NFL20'
+$o = Line "$($C.bind) NFL"; $o = Line $C.fix_ctl; $o = Line $C.yaw_more; $n0 = $script:sent.Count
+$o = Line "$($C.liftoff) 25"; Thr-Band 'NFL'; $f = Thr-Fit 25; $w3 = Thr-Text (Thr-For @($f[0], $f[1]) $true)
+Check 'newer firmware: set liftoff reads 25 on the straight curve as 25 % power and fits the type''s curve' ((Preset 'NFL') -match '# liftoff: 25' -and (Preset 'NFL') -match "set thr_mid = $($f[0])\s" -and (Preset 'NFL') -match "set thr_expo = $($f[1])\s" -and $o.Contains("-> $w3") -and $script:sent.Count -eq $n0)
+$o = Line $C.set_thr; $tt = Thr-Table ([int](Val 'thr_mid')) ([int](Val 'thr_expo')) ([int](Val 'thr_hover'))
+Check 'newer firmware: set throttle then lifts off at 35-41, at 25-50 with 10 % more or less cargo' ((Curve3) -eq $w3 -and (Thr-Stick $tt 250) -ge 35 -and (Thr-Stick $tt 250) -le 41 -and (Thr-Stick $tt 225) -ge 25 -and (Thr-Stick $tt 275) -le 50)
+$at0 = Thr-Stick $tt 250; $o = Line "$($C.liftoff) $([int]$at0)"
+Check 'newer firmware: lift-off read again on the new curve is the same power, and the curve stays' ((Preset 'NFL') -match '# liftoff: 2[456]' -and (Preset 'NFL') -match "set thr_mid = $($f[0])\s")
+Set-Mark-Saved 'NFL' 'liftoff' 25
+$o = Line $C.thr_softer; Thr-Band 'NFL'; $s1 = Thr-Next $f[0] $f[1] 1 1; $tt = Thr-Table ([int](Val 'thr_mid')) ([int](Val 'thr_expo')) ([int](Val 'thr_hover'))
+Check 'newer firmware: throttle softer steps the type''s curve and writes the drone''s numbers' ((Curve3) -eq (Thr-Text (Thr-For $s1 $true)) -and $o.Contains("$w3 -> $(Curve3)") -and (Preset 'NFL') -match "set thr_mid = $($s1[0])\s" -and -not ((Preset 'NFL') -match 'thr_hover') -and [Math]::Abs((Thr-Stick $tt 250) - $at0) -le 6)
+# by hand: the drone's three numbers, kept as typed
+$script:typed = @{ thr_mid = '30'; thr_hover = '22'; thr_expo = '70' }; $script:toProfile = $true; $script:opened = $null
+$o = Line $C.thr_edit; $script:typed = @{}
+Check 'newer firmware: throttle -m opens all three numbers and keeps what is typed' ($script:opened.Count -eq 3 -and (Curve3) -eq '30 / 22 / 70' -and (Preset 'NFL') -match 'set thr_hover = 22')
+$o = Line "$($C.prof) NFL"
+Check 'status -p shows a typed curve with its hover number' ($o.Contains('30 / 22 / 70'))
+Check 'the editor refuses a curve without full power at full stick' ((Edit-Check @(@{ key = 'thr_mid'; label = 'm'; min = 0; max = 100; text = '100' }, @{ key = 'thr_hover'; label = 'h'; min = 0; max = 100; text = '50' }, @{ key = 'thr_expo'; label = 'e'; min = 0; max = 100; text = '25' })) -eq (T 'f_thrtop' 50))
+$n0 = $script:saves; $o = Line "$($C.bfset) thr_mid=100"
+Check 'bfset refuses it too' ($o.Contains((T 'f_thrtop' 22)) -and $script:saves -eq $n0 -and (Curve3) -eq '30 / 22 / 70')
+$o = Line "$($C.bfset) thr_hover=24"
+Check 'bfset writes thr_hover and keeps the whole curve with the type' ((Curve3) -eq '30 / 24 / 70' -and (Preset 'NFL') -match 'set thr_hover = 24' -and (Preset 'NFL') -match 'set thr_mid = 30\s')
+$o = Line "$($C.bfset) thr_hover=24 $popt NFW"; $o2 = Line "$($C.bfset) thr_hover=23 $popt NFL"
+Check 'bfset -p: thr_hover only where the profile has one' ($o.Contains((T 'f_bfhover' 'NFW')) -and -not ((Preset 'NFW') -match 'thr_hover') -and (Preset 'NFL') -match 'set thr_hover = 23')
+$held = Get-Content (Join-Path $data 'presets\NFL.txt') -Encoding UTF8
+$o = Line $C.thr_softer
+Check 'newer firmware: softer goes on from a typed curve, back in the older numbers' ($o -match '30 / 24 / 70 -> \d+ / \d+ / \d+' -and -not ((Preset 'NFL') -match 'thr_hover') -and (Curve3) -ne '30 / 24 / 70')
+# the same type on 4.5: typed newer numbers are matched back, thr_hover is never sent
+Set-Content (Join-Path $data 'presets\NFL.txt') -Encoding utf8 -Value $held
+$script:fc = New-FC 'adad99990000222233334444' 'NFL21'; $n0 = $script:sent.Count
+$o = Line "$($C.bind) NFL"; $o = Line $C.set_thr; $tt = Thr-Table ([int](Val 'thr_mid')) ([int](Val 'thr_expo'))
+Check 'a drone on 4.5 gets its own two numbers from a curve typed on a newer one' ($o.Contains((T 'done_thr')) -and -not (@($script:sent | Select-Object -Skip $n0) -match 'thr_hover') -and [Math]::Abs((Thr-Stick $tt 250) - (Thr-Stick (Thr-Table 30 70 23) 250)) -le 2)
+$o = Line "$($C.thr_softer) $popt NFL"
+Check 'softer -p on a typed newer curve saves the older numbers' (-not ((Preset 'NFL') -match 'thr_hover') -and $o -match '30 / 23 / 70 -> \d+ / \d+')
+$script:fc = New-FC 'aeae99990000222233334444' 'NFW21'
+$o = Line "$($C.bind) NFW"; $o = Line $C.set_thr
+Check 'a drone on 4.5 gets the type''s curve exactly as before' ((Curve) -eq '100/48')
+# a version this tool has not been checked with: the throttle is left alone
+$script:fc = New-Newer 'afaf99990000222233334444' 'NFW22'; $script:fc.fw = '2027.3.1 Mar  9 2027 / 18:26:35 (norevision) MSP API: 1.50'
+$o = Line "$($C.bind) NFW"; $was = Preset 'NFW'; $no = (T 'f_thrnewer' '2027.3.1'); $n0 = $script:saves
+$script:typed = @{ thr_expo = '55' }; $script:opened = @()
+foreach ($cmd in $C.set_thr, $C.thr_softer, $C.thr_sharper, $C.thr_edit, $C.set_thr_edit, "$($C.liftoff) 35", "$($C.bfset) thr_mid=90", "$($C.bfset) thr_hover=40", "$($C.bfset) thr_expo=30") {
     $o = Line $cmd
-    Check "newer firmware: '$cmd' is refused, drone and profile untouched" ($o.Contains($no) -and $script:saves -eq $n0 -and (Curve) -eq '50/0' -and (Preset 'NFW') -eq $was -and -not $script:opened.Count)
+    Check "unknown version: '$cmd' is refused, drone and profile untouched" ($o.Contains($no) -and $script:saves -eq $n0 -and (Curve3) -eq '50 / 50 / 0' -and (Preset 'NFW') -eq $was -and -not $script:opened.Count)
 }
 $script:typed = @{}; $n0 = $script:sent.Count
 $o = Line $C.fix_all
-Check 'newer firmware: set rates throttle writes the rates, leaves the curve and says so' ((Val 'roll_srate') -eq '25' -and (Curve) -eq '50/0' -and $o.Contains($no) -and $o -match ": $(T 'done_ctl')  //" -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set thr_'))
-$script:fc.rates.roll_srate = '15'; $o = Line $C.fix_ctl
-Check 'newer firmware: set rates works as on any drone' ((Val 'roll_srate') -eq '25' -and -not $o.Contains($no))
+Check 'unknown version: set rates throttle writes the rates, leaves the curve and says so' ((Val 'roll_srate') -eq '25' -and (Curve3) -eq '50 / 50 / 0' -and $o.Contains($no) -and $o -match ": $(T 'done_ctl')  //" -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set thr_'))
 $o = Line "$($C.bfset) thr_expo"
-Check 'newer firmware: the curve can still be looked up' ($o -match 'thr_expo \.+ 0')
-$script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '48'; $o = Line $C.restore @('y')
-Check 'newer firmware: restore still puts the arrival curve back' ((Curve) -eq '50/0')
-$real = $script:fc.fw; $script:fc.fw = ''; $o = Line $C.set_thr
-Check 'newer firmware: refused too when the version cannot be read' ($o.Contains((T 'f_thrnewer' '(?)')) -and (Curve) -eq '50/0')
+Check 'unknown version: the curve can still be looked up' ($o -match 'thr_expo \.+ 0')
+$script:fc.fw = ''; $o = Line $C.set_thr
+Check 'refused too when the version cannot be read' ($o.Contains((T 'f_thrnewer' '(?)')) -and (Curve3) -eq '50 / 50 / 0')
 $script:fc.fw = $real; $script:fc.rates.Remove('thr_hover'); $o = Line $C.set_thr
-Check 'newer firmware: the version alone is enough to refuse' ($o.Contains($no) -and (Curve) -eq '50/0')
-$script:fc = New-FC 'abab99990000222233335555' 'NFW21'; $script:fc.id = 'acac99990000222233334444'
-$o = Line "$($C.bind) NFW"; $o = Line $C.set_thr
-Check 'the same type on 4.5 gets its curve as before' ((Curve) -eq '100/48' -and -not $o.Contains((T 'f_thrnewer' '4.5.0')))
+Check 'refused when a newer version shows no thr_hover' ($o.Contains((T 'f_thrnewer' '2026.6.0-rc2')) -and (Curve) -eq '50/0')
+$script:fc.fw = '4.6.0 Apr 28 2024'; $script:fc.rates.thr_hover = '50'; $o = Line $C.set_thr
+Check 'refused when an older version shows one' ($o.Contains((T 'f_thrnewer' '4.6.0')) -and (Curve3) -eq '50 / 50 / 0')
 
 # ---------------------------------------------------------------- bfset: any open Betaflight setting
 Set-Content (Join-Path $data 'presets\RAW.txt') -Encoding utf8 -Value @('# for bfset', 'set roll_srate = 25', 'set thr_mid = 60', 'set thr_expo = 30')
