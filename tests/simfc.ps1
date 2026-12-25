@@ -6,12 +6,13 @@
 # ---------------------------------------------------------------- the pretend flight controller
 function New-FC([string]$id = '5150aaaa1111222233334444', [string]$craft = 'SIM20') {
     return @{
-        id = $id; volts = 3381; cells = 8; flags = 'CLI'; cpu = 51; gyro = 'ICM42688P'; acc = 'ICM42688P'
+        id = $id; volts = 3381; cells = 8; flags = 'CLI'; cpu = 51; gyro = 'ICM42688P'; acc = 'ICM42688P'; baro = 'DPS310'; flash = 16; mcu = 'F40X'
         rpm = @(1200, 1195, 1188, 1210); escErr = @(0, 0, 0, 0); running = $false; beeps = $true
         fw = '4.5.0 Apr 28 2024 / 01:55:44 (c155f58) MSP API: 1.46'
         otherThr = $null   # thr_mid, thr_expo of rate profiles 1-3 when they are not at the default
         master = [ordered]@{ acc_calibration = '58,7,-6,1'; small_angle = '100'; dyn_idle_min_rpm = '0'; deadband = '0'; yaw_deadband = '0'
                              rc_smoothing_auto_factor = '30'; craft_name = $craft; pilot_name = '-'; osd_craft_name_pos = '14435'; osd_pilot_name_pos = '14435'; serialrx_provider = 'CRSF'; angle_custom_gf = '3'
+                             motor_pwm_protocol = 'DSHOT300'; dshot_bidir = 'ON'; motor_poles = '14'; pid_process_denom = '2'; yaw_motors_reversed = 'OFF'; vtx_freq = '5806'; blackbox_device = 'SPIFLASH'
                              vcd_video_system = 'AUTO'; osd_ah_pos = '206'; osd_stick_overlay_left_pos = '234'; osd_stick_overlay_right_pos = '234'; osd_stick_overlay_radio_mode = '1' }
         profile = [ordered]@{ p_roll = '65'; i_roll = '20'; d_roll = '70'; d_min_roll = '60'; p_pitch = '60'; i_pitch = '20'; d_pitch = '65'; d_min_pitch = '60'
                               f_roll = '80'; f_pitch = '80'; feedforward_transition = '0'; feedforward_jitter_factor = '7'; feedforward_boost = '15'; vbat_sag_compensation = '0'; tpa_rate = '65'; tpa_breakpoint = '1350'; tpa_mode = 'D' }
@@ -27,12 +28,39 @@ function Sim-FC([string[]]$commands, [bool]$save) {
         switch -Regex ($c) {
             '^status$' {
                 $state = 'OK'; if ($fc.cells -eq 0) { $state = 'NOT PRESENT' }
-                $o += "MCU F40X Clock=168MHz (PLLP-HSE), Vref=3.30V, Core temp=44degC"
-                $o += "Gyros detected: gyro 1 locked"
-                $o += "GYRO=$($fc.gyro), ACC=$($fc.acc), BARO=DPS310"
-                $o += "CPU:$($fc.cpu)%, cycle time: 125, GYRO rate: 8000, RX rate: 250, System rate: 9"
-                $o += "Voltage: $($fc.volts) * 0.01V ($($fc.cells)S battery - $state)"
-                $o += "I2C Errors: 0"
+                # line for line what cliStatus prints: 4.5 one way, 2025.12 and 2026.6 another
+                if ($fc.fw -match '^20\d\d\.') {
+                    $o += "MCU: $($fc.mcu) CLK=168MHz (PLLP-HSE), Vref=3.30V, Core temp=44degC"
+                    $o += 'STACK: 2048b (0x1000fff0)'
+                    $o += 'CONFIG: CONFIGURED (3900b / 16384b)'; $o += ''
+                    $o += 'DEVICES DETECTED: SPI=3, I2C=1 (0 errors)'
+                    if ($fc.gyro -eq 'NONE') { $o += 'GYRO: None' } else { $o += "GYRO: (1) $($fc.gyro) enabled locked dma" }
+                    if ($fc.acc -ne 'NONE') { $o += "ACC: $($fc.acc)" }
+                    if ($fc.baro) { $o += "BARO: $($fc.baro)" }
+                    $o += 'GPS: NOT ENABLED'
+                    $o += 'OSD: MAX7456 (30 x 16)'
+                    if ($fc.flash) { $o += "FLASH: JEDEC ID=0x00ef4018 $($fc.flash)M" }
+                    $o += ''; $o += 'BUILD KEY: 0123456789abcdef (2026.6.0)'
+                    $o += ''; $o += 'System Uptime: 12 seconds, Current Time: 0000-01-01T00:00:12.000+00:00'
+                    $o += "CPU:$($fc.cpu)%, cycle time: 125, GYRO rate: 8000, RX rate: 250, System rate: 9"
+                    $o += ('Voltage: {0}.{1:00}V ({2}S battery - {3})' -f [Math]::Floor($fc.volts / 100), ($fc.volts % 100), $fc.cells, $state)
+                } else {
+                    $o += "MCU $($fc.mcu) Clock=168MHz (PLLP-HSE), Vref=3.30V, Core temp=44degC"
+                    $o += 'Stack size: 2048, Stack address: 0x1000fff0'
+                    $o += 'Configuration: CONFIGURED, size: 3900, max available: 16384'
+                    $o += 'Devices detected: SPI:3, I2C:1'
+                    $o += "Gyros detected: gyro 1 locked"
+                    $b = ''; if ($fc.baro) { $b = ", BARO=$($fc.baro)" }
+                    $o += "GYRO=$($fc.gyro), ACC=$($fc.acc)$b"
+                    $o += 'OSD: MAX7456 (30 x 16)'
+                    $o += 'BUILD KEY: 0123456789abcdef (4.5.0)'
+                    $o += 'System Uptime: 12 seconds'
+                    $o += "CPU:$($fc.cpu)%, cycle time: 125, GYRO rate: 8000, RX rate: 250, System rate: 9"
+                    $o += "Voltage: $($fc.volts) * 0.01V ($($fc.cells)S battery - $state)"
+                    $o += "I2C Errors: 0"
+                    if ($fc.flash) { $o += "FLASH: JEDEC ID=0x00ef4018 $($fc.flash)M" }
+                    $o += 'GPS: NOT ENABLED'
+                }
                 $o += "Arming disable flags: $($fc.flags)"; $o += ''
             }
             '^dshot_telemetry_info$' {
@@ -47,7 +75,7 @@ function Sim-FC([string[]]$commands, [bool]$save) {
             }
             '^diff all$' {
                 $o += '# version'; $o += "# Betaflight / STM32F405 (S405) $($fc.fw)"; $o += ''
-                $o += 'board_name STM32F405'; $o += "mcu_id $($fc.id)"; $o += ''
+                $o += 'board_name SIMF405'; $o += 'manufacturer_id SIMU'; $o += "mcu_id $($fc.id)"; $o += ''
                 if ($fc.mixer) { $o += "mixer $($fc.mixer)"; $o += '' }
                 if (-not $fc.beeps) { $o += 'beeper -GYRO_CALIBRATED'; $o += 'beeper -RX_LOST' }
                 $o += '# master'; $o += "set craft_name = $($fc.master.craft_name)"; $o += ''

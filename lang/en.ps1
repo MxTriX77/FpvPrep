@@ -4,7 +4,7 @@
     # ---- marks, prompts, units
     st_ok = ' OK '; st_warn = 'WARN'; st_fail = 'FAIL'
     yn = '[Y/N]'; yes_rx = '^\s*[Yy]'
-    sec = '{0:0.0} s'; unit_rpm = 'rpm'; unit_dps = 'deg/s'; unit_v = 'V'
+    sec = '{0:0.0} s'; unit_rpm = 'rpm'; unit_dps = 'deg/s'; unit_v = 'V'; unit_hz = 'Hz'; unit_mhz = 'MHz'; unit_mb = 'MB'; unit_gb = 'GB'
 
     # ---- command words
     rx_bind   = '^(bind|connect|connected)(\s+|$)'
@@ -16,6 +16,7 @@
     rx_horizon = '^(horizon([\s_]*bar)?)(\s+|$)'
     rx_help   = '^(help|\?)$'
     rx_status = '^(status)\b'
+    rx_info = '^(info)$'
     rx_diff = '(^|\s)-?-?(diff|d)(\s|$)'
     rx_restore = '^(restore)$'
     rx_remove = '^(rm|rem|remove|del|delete)(\s+|$)'
@@ -265,6 +266,16 @@
     n_stifflimit = 'stiffness {0}: at the limit'
     w_risky = 'a little risky: it may help, or it may make things slightly worse'
 
+    # ---- info
+    r_info = 'INFO'; b_info = '{0}  //  INFO  //  {1}'
+    kv_chipid = 'chip id'; kv_pilot = 'pilot name'; kv_board = 'board'; kv_mcu = 'processor'; kv_built = 'firmware built'
+    kv_gyro = 'gyro'; kv_acc = 'accelerometer'; kv_baro = 'barometer'; kv_mag = 'compass'
+    kv_loop = 'gyro / PID loop'; kv_i2c = 'sensor bus errors'; kv_batt = 'battery'
+    kv_frame = 'frame'; kv_motsig = 'motor signal'; kv_escs = 'ESCs answering'
+    kv_osd = 'OSD'; kv_vtx = 'video transmitter setting'; kv_gps = 'GPS'; kv_flash = 'blackbox memory'; kv_cfgmem = 'settings memory'
+    v_none = 'none'; v_uncal = 'not calibrated'; v_load = 'load {0}%'; v_percell = '{0} V per cell'; v_nobatt = 'not connected'; v_conn = 'connected'
+    v_motors = '{0} motors'; v_propsin = 'props in'; v_propsout = 'props out'; v_bidir = 'two-way'; v_of = '{0} of {1} KB'
+
     # ---- status, radio
     r_status = 'STATUS'
     r_diff = 'STATUS  //  DIFF'
@@ -302,7 +313,8 @@
     # ---- help: two items = command and what it does, one item = a note, none = blank line
     r_help = 'COMMANDS'
     help = @(
-        @('bind [ NAME | -n NAME | -ls ]', 'find the drone on USB; -n: create a new profile from the standard set; -ls: choose from saved profiles'),
+        @('bind [ NAME | -n NAME | -ls ] [ -info ]', 'find the drone on USB; -n: create a new profile from the standard set; -ls: choose from saved profiles; -info: also what is in it'),
+        @('info', 'what is in the bound drone: board, firmware, sensors, battery, motors, OSD, memory'),
         @('status [ -p NAME ] [ -diff ]', 'check the drone; -diff: what changed; -p: a saved profile, no drone'),
         @('motors [ -N ] [ -q ]', 'motor run for N seconds, 1 if not given; -q: one at a time, very slow, to see which way each turns'),
         @(),
@@ -332,6 +344,6 @@
         fix_ctl = 'set rates'; fix_all = 'set rates throttle'; set_thr = 'set throttle'; set_thr_edit = 'set throttle -m'; old_ctl = 'set controls'; fix_snd = 'set sound off'; snd_on = 'set sound on'; old_fix = 'fix controls'; set_name = 'set name'; sticks_on = 'set sticks on'; sticks_off = 'set sticks off'; sticks = 'set sticks'
         yaw_more = 'yaw more'; roll_more = 'roll more'; roll_less = 'roll less'; pr_less = 'pitch roll less'
         motors = 'motors'; motors_full = 'motors -3'; motors_quiet = 'motors -q'
-        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; bfset = 'bfset'; set_raw = 'set'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
+        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; info = 'info'; opt_info = '-info'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; bfset = 'bfset'; set_raw = 'set'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
     }
 }

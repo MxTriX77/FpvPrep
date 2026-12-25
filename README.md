@@ -13,6 +13,7 @@ Double-click `FPV.cmd`. Keep Betaflight Configurator closed or disconnected: onl
 | `bind "NAME"` | Finds the drone on USB and shows what it is: id, name, firmware, whether it was bound before. It saves a copy of the drone as it arrived and writes nothing to it. NAME is whatever you call that kind of quad; no name = same as last time. |
 | `bind -n NAME` | Creates a new profile called NAME, a copy of the standard set, then binds. Refuses if that name already has a profile. |
 | `bind -ls` | Choose the quad name from the saved profiles, right on the command line: up/down, typing narrows the list, Enter binds, Esc leaves. |
+| `info`, `bind NAME -info` | What the chip of the bound drone says about itself: id, names, board, processor, firmware and its build, gyro, accelerometer, barometer, sensor bus errors, battery, frame, motor signal, ESCs answering, OSD, video transmitter setting, blackbox and settings memory. A row the drone has nothing for is left out. With `bind` it is read in the same session. Writes nothing. Switches, channels, receiver, failsafe, pins and ports are not shown; flight settings are in `status` and `status -diff`. |
 | `status` | The drone's current rates, a health check, and a green / yellow / red verdict. Writes nothing. |
 | `motors`, `motors -N` | All motors together at idle speed (4 on a quad, 8 on an over/under octo, whose two layers are compared each on its own), for about 1 second or N seconds (up to 10). It runs the same with props on or off. With props on, keep hands and the USB cable clear: if the cable comes out mid-run the stop command cannot reach the drone, and only the battery plug stops the motors. |
 | `motors -q`, `motors N -q` | One motor at a time, slower than the normal run (CLI motor value 1025 against 1050), 2 seconds each or N seconds, to see which way each turns. On a quad X each motor is shown with its place and the way it should turn seen from above, read from the drone itself (props in or props out). Other frames, such as an over/under octo, get motor numbers only. A motor that does not start this slow is a remark, not a fault: big motors may need more. |
@@ -43,7 +44,7 @@ Double-click `FPV.cmd`. Keep Betaflight Configurator closed or disconnected: onl
 
 ## Bind is a session
 
-The name in the firmware says nothing about which profile a drone belongs to, so the tool never guesses. `bind NAME` starts a session for the drone on the cable, and every command that writes to a drone or uses a profile works only on that drone, recognised by its id. With nothing bound it stops at once; with another drone on the cable it says so and writes nothing. The same drone unplugged and plugged back in carries on. `status`, `status -p`, `help`, `radio` and `bind -ls` work without a session. The motor run checks the drone's id itself before anything spins.
+The name in the firmware says nothing about which profile a drone belongs to, so the tool never guesses. `bind NAME` starts a session for the drone on the cable, and every command that writes to a drone or uses a profile works only on that drone, recognised by its id. With nothing bound it stops at once; with another drone on the cable it says so and writes nothing. `info` only reads, but follows the same rule. The same drone unplugged and plugged back in carries on. `status`, `status -p`, `help`, `radio` and `bind -ls` work without a session. The motor run checks the drone's id itself before anything spins.
 
 ## Versions
 
@@ -75,6 +76,8 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.11 | bfset: look up and write any Betaflight setting for flight feel, the OSD or names, on the drone or in a saved profile |
 | 2.11.1 | No throttle curve is written to a drone with Betaflight 2025.12 or newer: that firmware works the curve out differently, and the same two numbers could leave half power at full stick |
 | 2.12 | Throttle works on Betaflight 2025.12 and 2026.6 too: set throttle, softer / stiffer, throttle -m, set liftoff, bfset, status -diff and restore follow the curve of the firmware on the drone |
+| 2.13 | info and bind NAME -info: what is in the drone. status reads Betaflight 2025.12 and 2026.6, which print it another way: before, a healthy drone on them came out as no gyro, no battery and a red verdict |
+
 ## What the health check reads
 
 Sensors present, accelerometer calibrated, processor load, sensor bus errors, battery cells and volts per cell, radio link, each ESC answering (motors at rest), and the reasons Betaflight would refuse to arm. Everything healthy is packed into two lines; each problem gets one line.

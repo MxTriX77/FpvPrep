@@ -668,6 +668,11 @@ foreach ($p in 25, 30, 39, 50, 62) {
 Set-Content (Join-Path $data 'presets\NFW.txt') -Encoding utf8 -Value @('# rates and a curve', 'set roll_srate = 25', 'set thr_mid = 100', 'set thr_expo = 48')
 $script:fc = New-Newer 'abab99990000222233334444' 'NFW20'
 $o = Line "$($C.bind) NFW"; $was = Preset 'NFW'; Thr-Band 'NFW'; $w3 = Thr-Text (Thr-For @(100, 48) $true)
+$o = Line $C.status
+Check 'newer firmware prints its status another way: gyro and battery are still read, and the verdict is green' (-not (Has $o 'h_nogyro') -and -not (Has $o 'h_nobatt') -and $o.Contains("8S 4.23 $(T 'unit_v')") -and $o.Contains((T 'good_status')))
+$g = $script:fc.gyro; $script:fc.gyro = 'NONE'; $script:fc.volts = 2960; $o = Line $C.status
+Check 'newer firmware: a missing gyro and a low battery are still caught' ((Has $o 'h_nogyro') -and $o.Contains((T 'h_batt_low' 8 '3.70')))
+$script:fc.gyro = $g; $script:fc.volts = 3381
 $n0 = $script:sent.Count; $o = Line $C.fix_ctl
 Check 'newer firmware: set rates leaves all three numbers alone' ((Val 'roll_srate') -eq '25' -and (Curve3) -eq '50 / 50 / 0' -and -not (@($script:sent | Select-Object -Skip $n0) -match '^set thr_'))
 $o = Line $C.set_thr
@@ -800,6 +805,35 @@ $o = Line "$($C.bfset) p_roll=50 $popt SPL"
 Check 'PID in a profile with no PID of its own needs the drone' ($o.Contains((T 'f_bfpid' 'SPL')) -and -not ((Preset 'SPL') -match 'p_roll'))
 $bad = @($BFOPEN.Keys | Where-Object { $_ -match 'rx|serial|failsafe|servo|arm(?!on)|switch|aux|chann|adjust|check|motor_|pinio|beeper|align|^vtx|telemetry|crsf|(?<!black)box|^gps|dshot_(?!bidir)|3d|runaway|launch' -and $_ -notmatch '^osd_(?!aux|rcch|adjust)' })
 Check "nothing about switches, receiver, arming or outputs is open ($($BFOPEN.Count) open)" ($bad.Count -eq 0 -and $BFOPEN.Count -gt 250)
+
+# ---------------------------------------------------------------- info
+$script:cur = $null; $script:fc = New-FC 'abcd33330000222233334444' 'INF20'; $n0 = $script:sent.Count
+$o = Line $C.info
+Check 'info with nothing bound stops before the drone is touched' ((Has $o 'f_nobind') -and $script:sent.Count -eq $n0)
+$o = Line "$($C.bind) INF"; $s0 = $script:saves; $n0 = $script:sent.Count; $o = Line $C.info
+$old = 'abcd33330000222233334444', 'INF20', 'SIMF405, SIMU', "F40X, 168 $(T 'unit_mhz'), 44 C, $(T 'v_load' 51)", '4.5.0', 'Apr 28 2024, c155f58', 'ICM42688P', 'DPS310', "8000 / 4000 $(T 'unit_hz')", "8S, 33.8 $(T 'unit_v'), $(T 'v_percell' '4.23')", "QUADX, $(T 'v_motors' 4), $(T 'v_propsin')", "DSHOT300, $(T 'v_bidir')", '4/4', 'MAX7456, 30 x 16, AUTO', "5806 $(T 'unit_mhz')", "16 $(T 'unit_mb')", (T 'v_of' '3.8' '16')
+$lost = @($old | Where-Object { -not $o.Contains($_) })
+Check "info shows what the chip says ($($lost -join ' | '))" ($lost.Count -eq 0 -and $o.Contains(((T 'b_info') -f 'INF abcd3333', '').TrimEnd()))
+Check 'info writes nothing and sends only the four reads' ($script:saves -eq $s0 -and ((@($script:sent | Select-Object -Skip $n0)) -join ',') -eq 'status,dshot_telemetry_info,diff all,dump')
+Check 'info leaves out what the drone does not have, and never names the receiver or a port' (-not (Has $o 'kv_mag') -and -not (Has $o 'kv_pilot') -and -not $o.Contains('GPS') -and -not ($o -match 'CRSF|UART|RX'))
+Check 'every line of info fits the console''s width' (@($o -split "`n" | Where-Object { $_.Length -gt 76 }).Count -eq 0)
+$n0 = $script:sent.Count; $o = Line "$($C.bind) INF $($C.opt_info)"; $o2 = Line "$($C.bind) $($C.opt_info) INF"
+Check 'bind NAME -info binds and shows the same in one session, in either order' ($o.Contains('SIMF405, SIMU') -and (Has $o 'kv_seen') -and $o.Contains(((T 'b_bound') -f 'INF abcd3333', '').TrimEnd()) -and $o2.Contains('SIMF405, SIMU') -and ($script:sent.Count - $n0) -eq 8 -and -not (Has $o 'n_skipped'))
+Check 'bind NAME -info names the firmware and the drone once' ([regex]::Matches($o, '4\.5\.0').Count -eq 1 -and [regex]::Matches($o, 'INF20').Count -eq 1)
+$script:fc.master.craft_name = 'A-1-'; $script:fc.master.pilot_name = 'Bird'; $o = Line $C.info
+Check 'info shows a pilot name when there is one, and names as they are' ($o -match "$(T 'kv_craft') \.+ A-1-\s" -and $o -match "$(T 'kv_pilot') \.+ Bird\s")
+$o = Line "$($C.bind_new) INFNEW $($C.opt_info)"
+Check 'bind -n NAME -info saves the new profile and shows the info' ((Test-Path (Join-Path $data 'presets\INFNEW.txt')) -and $o.Contains('SIMF405, SIMU'))
+$o = Line "$($C.bind) INF"; Check 'plain bind shows no info' (-not $o.Contains('SIMF405'))
+$script:fc.id = 'ffff33330000222233334444'; $o = Line $C.info
+Check 'info stops when another drone is on the cable' ($o.Contains((T 'f_otherdrone' 'ffff3333' 'abcd3333')) -and -not $o.Contains('SIMF405'))
+$script:fc = New-Newer 'abcd44440000222233334444' 'INF21'; $script:fc.mcu = 'STM32H743'; $script:fc.fw = '4.5.2 (GF 1.0.2) Nov  3 2025 / 09:52:11 (norevision) MSP API: 1.46'; $script:fc.rates.Remove('thr_hover')
+$o = Line "$($C.bind) INF $($C.opt_info)"
+Check 'a builder''s own mark on the firmware is shown, a missing revision is not' ($o.Contains('4.5.2 (GF 1.0.2)') -and $o.Contains('Nov 3 2025') -and -not $o.Contains('norevision'))
+$script:fc = New-Newer 'abcd55550000222233334444' 'INF22'; $script:fc.mcu = 'STM32H743'; $script:fc.mixer = 'OCTOX8'; $script:fc.rpm = @(1, 2, 3, 4, 5, 6, 7, 8); $script:fc.escErr = @(0) * 8
+$script:fc.baro = ''; $script:fc.flash = 0; $script:fc.cells = 0; $script:fc.volts = 0; $script:fc.master.acc_calibration = '0,0,0,0'
+$o = Line "$($C.bind) INF $($C.opt_info)"
+Check 'newer firmware: the same rows, with none / not connected where there is nothing' ($o.Contains("STM32H743, 168 $(T 'unit_mhz'), 44 C") -and $o.Contains("ICM42688P, $(T 'v_uncal')") -and $o.Contains("OCTOX8, $(T 'v_motors' 8)") -and (Has $o 'v_nobatt') -and $o -match "$(T 'kv_baro') \.+ $(T 'v_none')" -and $o -match "$(T 'kv_flash') \.+ $(T 'v_none')" -and $o.Contains((T 'v_of' '3.8' '16')) -and -not (Has $o 'kv_escs'))
 
 # ---------------------------------------------------------------- the safety limit
 # everything the console ever sent must pass bf.ps1's own guard

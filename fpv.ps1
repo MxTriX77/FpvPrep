@@ -1,6 +1,7 @@
 # FPV PREP console engine. Started by FPV.cmd.
 #   bind "NAME"                 find the drone on USB and show what it is. Writes nothing.
 #   bind "NAME" -n              the same, and first saves a new profile from the standard set
+#   info, bind "NAME" -info     what the drone's chip says about itself. Writes nothing.
 #   status                      full check: health and rates. Writes nothing.
 #   motors [-N]                 motor check, N seconds
 #   set rates / set throttle    write the type's saved stick settings / its throttle curve (else the standard one)
@@ -48,7 +49,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.12'
+$VERSION = '2.13'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -401,36 +402,103 @@ function Write-And-Verify([string]$name, [string]$id, $set, [string[]]$more) {
     return $true
 }
 
+# ---------------------------------------------------------------- what the chip says
+# The "status" block as values. Betaflight prints it one way up to 4.5 ("GYRO=X, ACC=Y",
+# "Voltage: 3381 * 0.01V") and another from 2025.12 on ("GYRO: (1) X enabled", "ACC: Y",
+# "Voltage: 33.81V"); both were checked in its source. Used by status and by info. A value the
+# drone does not give is empty.
+function Fc-Facts([string]$h) {
+    $f = @{}
+    foreach ($k in 'GYRO', 'ACC', 'BARO', 'MAG') { $f[$k] = ([regex]::Match($h, "(?m)(?:^|, )$k(?:=|: )(\w+)")).Groups[1].Value }
+    $m = [regex]::Matches($h, '(?m)(?<=^GYRO: .*)\(\d\) (\w+)( enabled)?')
+    if ($m.Count) { $f.GYRO = (@($m | Where-Object { $_.Groups[2].Success }) + @($m))[0].Groups[1].Value }
+    foreach ($k in @($f.Keys)) { if ($f[$k] -eq 'NONE') { $f[$k] = '' } }
+    if ($h -match 'MCU:? (.+?) (?:Clock|CLK)=(\d+)MHz') { $f.mcu = $Matches[1]; $f.mhz = $Matches[2] }
+    if ($h -match 'Core temp=(\d+)') { $f.temp = [int]$Matches[1] }
+    if ($h -match 'CPU:(\d+)%') { $f.cpu = [int]$Matches[1] }
+    if ($h -match 'GYRO rate: (\d+)') { $f.rate = [int]$Matches[1] }
+    if ($h -match 'I2C Errors: (\d+)|I2C=\d+ \((\d+) errors\)') { $f.i2c = [int]"$($Matches[1])$($Matches[2])" }
+    if ($h -match 'Voltage: (?:(\d+) \* 0\.01V|(\d+)\.(\d\d)V) \((\d+)S battery') {
+        $f.cells = [int]$Matches[4]; $f.volts = [int]"$($Matches[1])$($Matches[2])$($Matches[3])" / 100
+        # USB alone gives a few volts; a flight battery is more than 5
+        if ($f.cells -gt 0 -and $f.volts -gt 5) { $f.per = $f.volts / $f.cells }
+    }
+    if ($h -match '(?m)^OSD: (\S+)(?: \((\d+) x (\d+)\))?') { $f.osd = $Matches[1]; if ($Matches[2]) { $f.grid = "$($Matches[2]) x $($Matches[3])" } }
+    if ($h -match 'FLASH: JEDEC ID=\S+ (\d+)M') { $f.flash = $Matches[1] }
+    if ($h -match 'SD card: Manufacturer \S+ (\d+)kB') { $f.sd = [Math]::Round([double]$Matches[1] / 1048576, 1) }
+    if ($h -match '(?:size: |CONFIG: \w+ \()(\d+)(?:, max available: |b / )(\d+)') { $f.cfgUsed = [int]$Matches[1]; $f.cfgAll = [int]$Matches[2] }
+    if ($h -match '(?m)^GPS: (connected|NOT CONNECTED)') { $f.gps = $Matches[1] }
+    return $f
+}
+# One row per thing the chip can tell: the board, its sensors, power, motors, OSD, memory.
+# Flight settings are not here (status and status -diff show them), and switches, channels,
+# receiver, failsafe, pins and ports are never shown at all. A row with nothing to say is left out.
+# -Short: straight after bind, which has already shown the name and the firmware.
+function Info-Rows($d, [switch]$Short) {
+    $f = Fc-Facts $d.head; $v = $d.vals; $dot = [Globalization.CultureInfo]::InvariantCulture
+    $row = { param($label, $value) if ("$value") { Kv (T $label) $value } }
+    $own = { param($x) if ("$x" -notin '-', '""') { "$x".Trim('"') } }   # a name not set is "-" (4.5) or "" (newer)
+    & $row 'kv_chipid' ([regex]::Match($d.diff, 'mcu_id (\w+)')).Groups[1].Value
+    if (-not $Short) { & $row 'kv_craft' (& $own $v['craft_name']) }
+    & $row 'kv_pilot' (& $own $v['pilot_name'])
+    & $row 'kv_board' (@('board_name', 'manufacturer_id' | ForEach-Object { ([regex]::Match($d.diff, "(?m)^\s*$_ (\S+)")).Groups[1].Value } | Where-Object { $_ }) -join ', ')
+    if ($f.mcu) {
+        $txt = "$($f.mcu), $($f.mhz) $(T 'unit_mhz')"
+        if ($null -ne $f.temp) { $txt += ", $($f.temp) C" }
+        if ($null -ne $f.cpu) { $txt += ", $(T 'v_load' $f.cpu)" }
+        & $row 'kv_mcu' $txt
+    }
+    # "4.5.2 (GF 1.0.2) Nov 13 2025 / 09:52:11 (6d7fd4b)": version, a builder's own mark, date, source
+    if ($d.diff -match 'Betaflight / \S+ \(\S+\) (\S+(?: \([^)]*\))?) (\w{3} +\d+ \d{4}) / \S+ \((\w+)\)') {
+        $built = $Matches[2] -replace ' +', ' '; if ($Matches[3] -ne 'norevision') { $built += ", $($Matches[3])" }
+        if (-not $Short -or $Matches[1] -ne $d.fw) { & $row 'kv_fw' $Matches[1] }
+        & $row 'kv_built' $built
+    }
+    & $row 'kv_gyro' $(if ($f.GYRO) { $f.GYRO } else { T 'v_none' })
+    $acc = $f.ACC; if ($acc -and "$($v['acc_calibration'])" -match ',0$') { $acc += ", $(T 'v_uncal')" } elseif (-not $acc) { $acc = (T 'v_none') }
+    & $row 'kv_acc' $acc
+    & $row 'kv_baro' $(if ($f.BARO) { $f.BARO } else { T 'v_none' })
+    & $row 'kv_mag' $f.MAG
+    if ($f.rate) { $txt = "$($f.rate)"; if ([int]$v['pid_process_denom'] -gt 0) { $txt += " / $([int]($f.rate / [int]$v['pid_process_denom']))" }; & $row 'kv_loop' "$txt $(T 'unit_hz')" }
+    if ($null -ne $f.i2c) { & $row 'kv_i2c' "$($f.i2c)" }
+    & $row 'kv_batt' $(if ($f.per) { "$($f.cells)S, $($f.volts.ToString('0.0', $dot)) $(T 'unit_v'), $(T 'v_percell' $f.per.ToString('0.00', $dot))" } else { T 'v_nobatt' })
+    $motors = Motor-Rows $d.head
+    $txt = $d.mixer; if ($motors.Count) { $txt += ", $(T 'v_motors' $motors.Count)" }
+    if ($d.mixer -eq 'QUADX') { $txt += ", $(if ("$($v['yaw_motors_reversed'])" -match '^(ON|1|TRUE)$') { T 'v_propsout' } else { T 'v_propsin' })" }
+    & $row 'kv_frame' $txt
+    if ($v['motor_pwm_protocol']) { $txt = $v['motor_pwm_protocol']; if ($v['dshot_bidir'] -eq 'ON') { $txt += ", $(T 'v_bidir')" }; & $row 'kv_motsig' $txt }
+    if ($f.per -and $motors.Count) { & $row 'kv_escs' "$(@($motors | Where-Object { [double]$_.Groups[5].Value -lt 50 }).Count)/$($motors.Count)" }
+    & $row 'kv_osd' (@($f.osd, $f.grid, $v['vcd_video_system'] | Where-Object { $_ }) -join ', ')
+    if ([int]$v['vtx_freq'] -gt 0) { & $row 'kv_vtx' "$($v['vtx_freq']) $(T 'unit_mhz')" }
+    if ($f.gps) { & $row 'kv_gps' $(if ($f.gps -eq 'connected') { T 'v_conn' } else { T 'v_nobatt' }) }
+    & $row 'kv_flash' $(if ($f.flash) { "$($f.flash) $(T 'unit_mb')" } elseif ($f.sd) { "SD, $($f.sd.ToString($dot)) $(T 'unit_gb')" } else { T 'v_none' })
+    if ($f.cfgAll) { & $row 'kv_cfgmem' (T 'v_of' ($f.cfgUsed / 1024).ToString('0.0', $dot) ($f.cfgAll / 1024).ToString('0', $dot)) }
+}
+
 # ---------------------------------------------------------------- health check
 # Reads only what the same session already fetched: the "status" block, the ESC telemetry
 # table with motors at rest, and the config values. Returns the severity.
 function Health($d) {
     Step (T 'h_step')
-    $h = $d.head; $chips = @(); $sev = 0
+    $h = $d.head; $f = Fc-Facts $h; $chips = @(); $sev = 0
     $problems = @()   # each: severity, line to print
 
-    $gyro = ([regex]::Match($h, 'GYRO=(\w+)')).Groups[1].Value
-    $acc = ([regex]::Match($h, 'ACC=(\w+)')).Groups[1].Value
-    if (-not $gyro -or $gyro -eq 'NONE') { $problems += , @(2, (T 'h_nogyro')) }
-    elseif (-not $acc -or $acc -eq 'NONE') { $problems += , @(1, (T 'h_noacc')) }
+    if (-not $f.GYRO) { $problems += , @(2, (T 'h_nogyro')) }
+    elseif (-not $f.ACC) { $problems += , @(1, (T 'h_noacc')) }
     elseif ("$($d.vals['acc_calibration'])" -match ',0$') { $problems += , @(1, (T 'h_acc_uncal')) }
     else { $chips += (T 'chip_sensors'), (T 'chip_ok') }
 
-    if ($h -match 'CPU:(\d+)%') { if ([int]$Matches[1] -gt 75) { $problems += , @(1, (T 'h_cpu' $Matches[1])) } else { $chips += (T 'chip_cpu'), "$($Matches[1])%" } }
-    if ($h -match 'I2C Errors: (\d+)' -and [int]$Matches[1] -gt 0) { $problems += , @(1, (T 'h_i2c' $Matches[1])) }
-    if ($h -match 'Core temp=(\d+)' -and [int]$Matches[1] -gt 85) { $problems += , @(1, (T 'h_temp' $Matches[1])) }
+    if ($null -ne $f.cpu) { if ($f.cpu -gt 75) { $problems += , @(1, (T 'h_cpu' $f.cpu)) } else { $chips += (T 'chip_cpu'), "$($f.cpu)%" } }
+    if ($f.i2c -gt 0) { $problems += , @(1, (T 'h_i2c' $f.i2c)) }
+    if ($f.temp -gt 85) { $problems += , @(1, (T 'h_temp' $f.temp)) }
 
-    $hasBatt = $false
-    if ($h -match 'Voltage: (\d+) \* 0\.01V \((\d+)S battery') {
-        $cells = [int]$Matches[2]; $volts = [int]$Matches[1] / 100
-        if ($cells -gt 0 -and $volts -gt 5) {
-            $hasBatt = $true; $per = $volts / $cells; $perTxt = $per.ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
-            if ($per -lt 3.3) { $problems += , @(2, (T 'h_batt_crit' $cells $perTxt)) }
-            elseif ($per -lt 4.05) { $problems += , @(1, (T 'h_batt_low' $cells $perTxt)) }
-            else { $chips += (T 'chip_batt'), "${cells}S $perTxt $(T 'unit_v')" }
-        }
-    }
-    if (-not $hasBatt) { $problems += , @(1, (T 'h_nobatt')) }
+    $hasBatt = [bool]$f.per
+    if ($hasBatt) {
+        $perTxt = $f.per.ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
+        if ($f.per -lt 3.3) { $problems += , @(2, (T 'h_batt_crit' $f.cells $perTxt)) }
+        elseif ($f.per -lt 4.05) { $problems += , @(1, (T 'h_batt_low' $f.cells $perTxt)) }
+        else { $chips += (T 'chip_batt'), "$($f.cells)S $perTxt $(T 'unit_v')" }
+    } else { $problems += , @(1, (T 'h_nobatt')) }
 
     $flags = @(); if ($h -match 'Arming disable flags:\s*(.*)') { $flags = @($Matches[1].Trim() -split '\s+' | Where-Object { $_ }) }
     # a radio that is off is not a remark (user, 2026-10-16): it is often off during prep. Linked shows as a chip.
@@ -450,10 +518,10 @@ function Health($d) {
     if ($flags -contains 'RXLOSS') { $ignore += 'FAILSAFE', 'BADRX' }   # these only follow from the radio being off
     if (-not $hasBatt) { $ignore += 'RPMFILTER', 'DSHOT_TELEM', 'DSHOT_BBANG' }
     $blockers = @()
-    foreach ($f in $flags) {
-        if ($ignore -contains $f) { continue }
-        if ($f -eq 'ARMSWITCH') { $problems += , @(2, (T 'arm_ARMSWITCH')); continue }
-        $txt = $script:STR["arm_$f"]; if (-not $txt) { $txt = $f }
+    foreach ($flag in $flags) {
+        if ($ignore -contains $flag) { continue }
+        if ($flag -eq 'ARMSWITCH') { $problems += , @(2, (T 'arm_ARMSWITCH')); continue }
+        $txt = $script:STR["arm_$flag"]; if (-not $txt) { $txt = $flag }
         $blockers += $txt
     }
     if ($blockers.Count) { $problems += , @(1, (T 'h_arm' ($blockers -join '; '))) }
@@ -666,13 +734,13 @@ function Pick-Profile($names) {
     }
     return $result
 }
-function Do-BindList {
+function Do-BindList([switch]$Info) {
     $names = Saved-Profiles
     if (-not $names.Count) { Note (T 'n_noprofiles'); return }
     $pick = Pick-Profile $names
     if (-not $pick) { return }
     if ($pick -match '\s') { $pick = "`"$pick`"" }
-    Do-Bind $pick
+    Do-Bind $pick -Info:$Info
 }
 function Last-Name {
     $f = Join-Path $quads 'last.txt'
@@ -704,7 +772,8 @@ function Acquire {
 # is written to the drone.
 # bind only reads: it shows the drone and records how it arrived. It never writes to it.
 # With -n it first saves a new profile under the name, a copy of the standard set.
-function Do-Bind([string]$rest, [switch]$New) {
+# With -info it also shows what the chip says about itself, read in the same session.
+function Do-Bind([string]$rest, [switch]$New, [switch]$Info) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $r = Parse-Target $rest
     if ($r.name -match $script:STR['rx_radio_name']) { Do-Radio; return }
@@ -720,7 +789,7 @@ function Do-Bind([string]$rest, [switch]$New) {
     }
     if (-not (Acquire)) { return }
     Step (T 's_read')
-    $d = Read-Drone
+    $d = Read-Drone -Health:$Info
     $id = $d.id
     if (-not $id) { Fail (T 'f_noread'); return }
     $seen = @(Get-ChildItem $quads -Filter "*_${id}_*").Count -gt 0
@@ -736,6 +805,7 @@ function Do-Bind([string]$rest, [switch]$New) {
     Kv (T 'kv_craft') $d.craft
     Kv (T 'kv_fw') $d.fw
     if ($seen) { Kv (T 'kv_seen') (T 'seen_yes') 'Yellow' } else { Kv (T 'kv_seen') (T 'seen_no') }
+    if ($Info) { Info-Rows $d -Short }
     if ($r.free.Count) { Note (T 'n_skipped' ($r.free -join ' ')) }
     if ($r.motor -ne 'none') { Note (T 'n_bindmotor') }
     Log "$name $id bind"
@@ -1878,6 +1948,24 @@ function Do-Motors([int]$secs = 1, [switch]$Quiet) {
     Verdict $sev (T 'r_motors') (T 'good_motors') $clock
 }
 
+# What the bound drone's chip says about itself. Changes nothing.
+function Do-Info {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    Rule (T 'r_info')
+    if (-not (Need-Bind)) { return }
+    if (-not (Acquire)) { return }
+    Step (T 's_readonly')
+    $d = Read-Drone -Health
+    if (-not $d.id) { Fail (T 'f_noread'); return }
+    $name = Name-For $d.id; if (-not $name) { return }
+    $who = "$($name.ToUpper()) $($d.id)"
+    Kv (T 'kv_drone') $who
+    Info-Rows $d
+    Log "$who info"
+    Write-Host ''
+    Bar (T 'b_info' $who (Took $clock)) 'DarkCyan'
+}
+
 # The full check of the plugged-in drone: rates and health. Changes nothing.
 function Do-Status {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -2195,9 +2283,11 @@ function Dispatch([string]$line) {
         if (-not $low) { return }
         if ($low -match $script:STR['rx_bind']) {
             $rest = $line.Trim().Substring($Matches[0].Length)
-            if ($rest -match ('(?i)^\s*-' + (Opt 'ls') + '\s*$')) { Do-BindList }
-            elseif (($nm = [regex]::Match($rest, '(?i)(^|\s)-' + (Opt 'n') + '(?=\s|$)')).Success) { Do-Bind $rest.Remove($nm.Index, $nm.Length) -New }
-            else { Do-Bind $rest }
+            $im = [regex]::Match($rest, '(?i)(^|\s)-' + (Opt 'info') + '(?=\s|$)'); $inf = $im.Success
+            if ($inf) { $rest = $rest.Remove($im.Index, $im.Length) }
+            if ($rest -match ('(?i)^\s*-' + (Opt 'ls') + '\s*$')) { Do-BindList -Info:$inf }
+            elseif (($nm = [regex]::Match($rest, '(?i)(^|\s)-' + (Opt 'n') + '(?=\s|$)')).Success) { Do-Bind $rest.Remove($nm.Index, $nm.Length) -New -Info:$inf }
+            else { Do-Bind $rest -Info:$inf }
         }
         elseif ($low -match $script:STR['rx_bfset']) { Do-Bfset $line.Trim().Substring($Matches[0].Length) }
         elseif ($low -match $script:STR['rx_fix']) {
@@ -2226,6 +2316,7 @@ function Dispatch([string]$line) {
             elseif ($rest -match $script:STR['rx_thr_softer']) { Do-Throttle 1 (Times $rest 'rx_thr_softer') } elseif ($rest -match $script:STR['rx_thr_sharper']) { Do-Throttle -1 (Times $rest 'rx_thr_sharper') } else { Note (T 'n_thrwhat') }
         }
         elseif ($low -match $script:STR['rx_help']) { Help }
+        elseif ($low -match $script:STR['rx_info']) { Do-Info }
         elseif ($low -match $script:STR['rx_status']) {
             # -p NAME: a saved profile, no drone needed. The name keeps the letters as typed.
             if ($line -match ('(?i)(^|\s)-' + (Opt 'p') + '(\s+("([^"]+)"|([^-\s]\S*)))?(\s|$)')) { Do-Profile ("$($Matches[4])$($Matches[5])") ([bool]($low -match $script:STR['rx_diff'])) }
