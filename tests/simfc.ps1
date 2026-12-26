@@ -27,6 +27,11 @@ function Set-Newer($f, [string]$fw) {
     $f.fw = $fw; $f.rates.thr_hover = '50'
     foreach ($a in 'roll', 'pitch') { $f.profile["d_max_$a"] = $f.profile["d_$a"]; $f.profile["d_$a"] = $f.profile["d_min_$a"]; $f.profile.Remove("d_min_$a") }
 }
+# A session as bf.ps1 runs it: with -AllOrNothing a refused line means nothing is saved
+function Fc-Session([string[]]$commands, [bool]$save, [bool]$allOrNothing) {
+    if ($save -and $allOrNothing) { $o = Sim-FC $commands $false; if ($o -match 'REJECTED') { return $o } }
+    return (Sim-FC $commands $save)
+}
 function Sim-FC([string[]]$commands, [bool]$save) {
     $fc = $script:fc; $o = @(); $staged = @(); $rejected = @(); $first = $true; $beepOff = $false; $beepOn = $false
     foreach ($c in $commands) {
@@ -121,8 +126,8 @@ function Sim-FC([string[]]$commands, [bool]$save) {
                 elseif ($fc.master.Contains($k) -or $fc.profile.Contains($k) -or $fc.rates.Contains($k)) { $staged += , @($k, $v); $o += "$k set to $v" }
                 else { $o += '###ERROR: INVALID NAME###'; $rejected += $c }
             }
-            '^beeper -' { $beepOff = $true }
-            '^beeper ALL$' { $beepOn = $true }
+            '^beeper -' { $beepOff = $true; $beepOn = $false }
+            '^beeper ALL$' { $beepOn = $true; $beepOff = $false }
             '^beacon -' { }
             '^motor (\d+) (\d+)$' {
                 # 255 = all; one motor by its index from 0, as on the real board; 1000 = stop

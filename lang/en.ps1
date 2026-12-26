@@ -14,6 +14,7 @@
     rx_name = '^(name)(\s+|$)'
     rx_sticks = '^(sticks?)(\s+|$)'; rx_on = '\b(on|show)\b'; rx_off = '\b(off|hide)\b'
     rx_horizon = '^(horizon([\s_]*bar)?)(\s+|$)'
+    rx_and = '&&'; rx_then = '\|'   # between commands on one line: one shared save, one after the other
     rx_help   = '^(help|\?)$'
     rx_status = '^(status)\b'
     rx_clear = '^(clear|cls)$'
@@ -57,6 +58,17 @@
     f_nousb = 'no drone on USB. Re-seat the cable and try again.'
     f_noread = 'could not read the drone. Re-plug it and retry; if the Betaflight program is open, close it.'
     f_unknowncmd = 'unknown command. type  help'
+    # several commands on one line
+    f_lineempty = 'a command is missing next to && or |'
+    f_lineunknown = 'unknown command:  {0}'
+    f_linebad = 'not complete:  {0}'
+    f_lineexit = 'works only on its own:  {0}'
+    f_lineand = '&& joins only commands that change settings. this one goes with | :  {0}'
+    n_linenot = 'nothing was run.'
+    n_linestop = 'stopped. not run:  {0}'
+    n_batchstop = 'stopped at:  {0}.  nothing was written, to the drone or the profile.'
+    n_batchnone = 'none of the group was saved on the drone.'
+    n_batchkeep = 'no profile was changed.'
     kv_id = 'drone id'; kv_craft = 'calls itself'; kv_fw = 'firmware'; kv_seen = 'bound before'
     seen_yes = 'YES'; seen_no = 'no - new drone'
     kv_drone = 'drone'
@@ -79,7 +91,7 @@
     # ---- bind
     r_bind = 'BIND {0}'
     r_ptune = 'PROFILE {0}  //  {1}'
-    n_ptunewhat = 'set -p NAME  then  yaw | pitch | roll more | less,  throttle softer | stiffer,  pid stiffer | softer'
+    n_ptunewhat = 'set -p NAME  then  yaw / pitch / roll more / less,  throttle softer / stiffer,  pid stiffer / softer'
     f_pnothr = 'this profile has no throttle curve yet. Give it one with a drone first: throttle softer, or throttle -m.'
     b_ptuned = '{0}  //  PROFILE SAVED  //  {1}'
     f_nobind = 'no drone was bound. bind NAME first.'
@@ -315,25 +327,26 @@
     # ---- help: two items = command and what it does, one item = a note, none = blank line
     r_help = 'COMMANDS'
     help = @(
-        @('bind [ NAME | -n NAME | -ls ] [ -info ]', 'find the drone on USB; -n: create a new profile from the standard set; -ls: choose from saved profiles; -info: also what is in it'),
+        @('bind [ NAME / -n NAME / -ls ] [ -info ]', 'find the drone on USB; -n: create a new profile from the standard set; -ls: choose from saved profiles; -info: also what is in it'),
         @('info', 'what is in the bound drone: board, firmware, sensors, battery, motors, OSD, memory'),
         @('status [ -p NAME ] [ -diff ]', 'check the drone; -diff: what changed; -p: a saved profile, no drone'),
         @('motors [ -N ] [ -q ]', 'motor run for N seconds, 1 if not given; -q: one at a time, very slow, to see which way each turns'),
         @(),
         @('set rates [ -m ]', 'write the profile''s rates, PID level and OSD choices; -m: type the rates by hand'),
         @('set throttle [ -m ]', 'write the profile''s throttle curve, or the standard one; -m: type it by hand'),
-        @('set sound [ on | off ]', 'the beeper'),
-        @('set sticks [ on | off ]', 'stick pictures on the OSD'),
-        @('set horizon [ on | off ]', 'horizon line on the OSD'),
+        @('set sound [ on / off ]', 'the beeper'),
+        @('set sticks [ on / off ]', 'stick pictures on the OSD'),
+        @('set horizon [ on / off ]', 'horizon line on the OSD'),
         @('set name NAME', 'change the name shown on the OSD'),
-        @('bfset [ WORD | SETTING=VALUE ] [ -p NAME ]', 'any Betaflight setting for flight, OSD or names: look it up by a word, or write it'),
+        @('bfset [ WORD / SETTING=VALUE ] [ -p NAME ]', 'any Betaflight setting for flight, OSD or names: look it up by a word, or write it'),
         @('set liftoff N [ -p NAME ]', 'after a flight, the OSD throttle at lift-off; outside 30-45 the type gets a curve fitted to it'),
         @(),
-        @('yaw | pitch | roll  [ more | less | -m ] [ -p NAME ]', 'rates; -m: type them by hand'),
-        @('throttle [ softer | stiffer | -m ] [ -p NAME ]', 'throttle curve; -m: type it by hand'),
-        @('pid [ stiffer | softer | -m ] [ -p NAME ]', 'roll and pitch PID, 10% a step; -m: type them by hand. risky'),
+        @('yaw / pitch / roll  [ more / less / -m ] [ -p NAME ]', 'rates; -m: type them by hand'),
+        @('throttle [ softer / stiffer / -m ] [ -p NAME ]', 'throttle curve; -m: type it by hand'),
+        @('pid [ stiffer / softer / -m ] [ -p NAME ]', 'roll and pitch PID, 10% a step; -m: type them by hand. risky'),
         @('say the word again for a bigger step:  yaw more more'),
         @('-p NAME: change the saved profile instead, no drone needed'),
+        @('A && B: settings only, all written in one save;  A | B: one after the other'),
         @(),
         @('rm NAME', 'remove a saved profile'),
         @('restore', 'put the drone back as it arrived'),

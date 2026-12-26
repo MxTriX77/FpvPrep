@@ -7,6 +7,7 @@ param(
     [string[]]$Commands = @('status'),
     [string]$OutFile,
     [switch]$Save,
+    [switch]$AllOrNothing,   # with -Save: if the FC refuses any line, save none of them
     [string]$RequireId   # only run on the drone with this chip id (the one bound in the console)
 )
 
@@ -168,7 +169,9 @@ try {
         if ($reply -match '(?i)###\s*ERROR|invalid (name|value|argument)|unknown command|parse error|not allowed|out of range') { $problems += $c }
     }
 
-    if ($Save) { $sp.WriteLine('save') } else { $sp.WriteLine('exit') }
+    # leaving with exit drops whatever was set
+    $keep = $Save -and -not ($AllOrNothing -and $problems.Count)
+    if ($keep) { $sp.WriteLine('save') } else { $sp.WriteLine('exit') }
     Start-Sleep -Milliseconds 500
 
     $text = $log.ToString()
@@ -178,7 +181,7 @@ try {
         Write-Output "`n### REJECTED BY THE FC ($($problems.Count)):"
         $problems | ForEach-Object { Write-Output "   $_" }
     }
-    if ($Save) { Write-Output "`n### Saved. FC is rebooting." } else { Write-Output "`n### Nothing saved. FC is rebooting." }
+    if ($keep) { Write-Output "`n### Saved. FC is rebooting." } else { Write-Output "`n### Nothing saved. FC is rebooting." }
 }
 finally {
     # If a motor command was part of this run, make sure nothing is left spinning

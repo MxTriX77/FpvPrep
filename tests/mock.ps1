@@ -40,10 +40,12 @@ $script:fc = New-FC
 
 function Wait-Port([int]$seconds = 15) { return $true }
 function Run-BF([string[]]$commands, [bool]$save) {
-    if ($script:requireId -and $script:fc.id -ne $script:requireId) { throw "Different drone: $($script:fc.id.Substring(0, 8)) (bound: $($script:requireId.Substring(0, 8)))" } for ($i = 0; $i -lt 7; $i++) { Tick; if ($fancy) { Start-Sleep -Milliseconds 90 } }; return (Sim-FC $commands $save) }
+    if ($script:requireId -and $script:fc.id -ne $script:requireId) { throw "Different drone: $($script:fc.id.Substring(0, 8)) (bound: $($script:requireId.Substring(0, 8)))" } for ($i = 0; $i -lt 7; $i++) { Tick; if ($fancy) { Start-Sleep -Milliseconds 90 } }; return (Fc-Session $commands $save ([bool]$script:atomic)) }
 if (-not $fancy) { function Busy([int]$ms) { } }
 
-function Mock-Line([string]$line) {
+# each command of a line passes here, joined by && or | or alone
+$engineOne = ${function:Dispatch-One}
+function Dispatch-One([string]$line) {
     $low = $line.ToLower().Trim()
     # mock only: put another pretend drone on the cable, to try what happens to the session
     if ($low -eq 'swap') { Next-Drone 'other'; Write-Host '     (another drone is on the cable now)' -ForegroundColor DarkGray; Write-Host ''; return }
@@ -54,8 +56,9 @@ function Mock-Line([string]$line) {
         if ($r.name -and $r.name -notmatch '^-' -and -not $script:keepDrone) { Next-Drone $r.name }; $script:keepDrone = $false
     }
     elseif ($low -match $script:STR['rx_status']) { $script:scenario = ($script:scenario % 3) + 1; Set-Scenario $script:scenario }
-    Dispatch $line
+    & $engineOne $line
 }
+function Mock-Line([string]$line) { Dispatch $line }
 
 if ($Quiet) {
     # no animation and no waiting for the pretend drone to restart: the window must not sit blank

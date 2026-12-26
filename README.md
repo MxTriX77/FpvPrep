@@ -41,11 +41,36 @@ Double-click `FPV.cmd`. Keep Betaflight Configurator closed or disconnected: onl
 | `pid -m` | The same editor on the PID values the drone holds now (roll and pitch P, I, D, D min, or D max on Betaflight 2025.12 and newer; yaw P and I), written as typed. Saved to the profile they become what every drone of the type gets, and what `pid stiffer` and `pid softer` scale from. |
 | `radio` | Reads an EdgeTX radio's stick calibration in USB storage mode. Read only. |
 | `clear` (or `cls`) | Clears the screen. The bound drone stays bound. |
+| `A && B`, `A \| B` | Several commands on one line, see below. |
 | `help`, `exit` | |
 
 ## Bind is a session
 
 The name in the firmware says nothing about which profile a drone belongs to, so the tool never guesses. `bind NAME` starts a session for the drone on the cable, and every command that writes to a drone or uses a profile works only on that drone, recognised by its id. With nothing bound it stops at once; with another drone on the cable it says so and writes nothing. `info` only reads, but follows the same rule. The same drone unplugged and plugged back in carries on. `status`, `status -p`, `help`, `radio` and `bind -ls` work without a session. The motor run checks the drone's id itself before anything spins.
+
+## Several commands on one line
+
+Every visit to a drone ends with its restart, even one that only reads, and one setting takes three visits: read, write, read back. That is about 20 seconds each, most of it waiting. Two signs join commands, for two different needs.
+
+**`A && B` changes several settings in one save.** The drone is read once, every change is worked out on that reading, then all of it is written, saved and read back once:
+
+    bind NAME && set rates && set throttle && yaw more
+
+- Each command sees what the ones before it left, so the result is the same as typing them one by one.
+- It is all or nothing. If a command is refused, a question is answered No, another drone is on the cable or the drone itself refuses a value, nothing is saved: neither on the drone nor in a profile. Profiles change only after the drone has confirmed.
+- A command that is already at its limit is passed over and the rest is written.
+- Only commands that change settings can be joined: `set ...`, `yaw` / `pitch` / `roll`, `throttle`, `pid`, `bfset SETTING=VALUE`, and anything with `-p NAME`. `bind NAME` may stand first; it stays bound even if the rest is refused.
+
+**`A | B` runs commands one after the other**, each with its own visit, and takes any command but `exit`:
+
+    set rates | status | motors
+
+- It stops at the first command that fails, at a red verdict, at a No, and when no name is chosen in `bind -ls`, and says what was not run. A yellow verdict does not stop it.
+- An editor (`-m`) opens when its turn comes. Enter writes and the line goes on; Esc changes nothing and the line goes on.
+- The only wait between two commands is the one for the drone's restart, about 5 seconds.
+- Nothing asks before `motors`: in a line they start as soon as their turn comes, which can be half a minute after Enter. Keep clear of the props, or run `motors` on its own.
+
+Both can stand in one line, and `&&` binds tighter: `bind NAME | set rates && yaw more | status`. The whole line is checked first, and one that cannot run as a whole does not start. Neither sign counts inside quotes, and a single `&` is ordinary text. In a language file the signs are `rx_and` and `rx_then`.
 
 ## Versions
 
@@ -81,6 +106,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.14 | clear (or cls) empties the screen |
 | 2.14.1 | PID on Betaflight 2025.12 and 2026.6: pid stiffer / softer, pid -m, set rates, bfset, status -diff and restore handle the upper D number, d_max. Before, softer / stiffer left it where it was, and status -diff and restore skipped roll and pitch PID. PID saved from a 4.5 drone is written to a newer one under its own names, and the other way round |
 | 2.14.2 | Drones told apart by the whole chip id. The first 8 characters can be shared by two drones; the second one then had no first copy of its own, and restore, status -diff and pid stiffer / softer used the first one's values. Every write now checks the id just before writing and again when reading back, so a cable moved to another drone in the middle changes nothing on it |
+| 2.15 | Several commands on one line. `&&` joins settings into one visit to the drone: read once, saved once, all or nothing. `\|` runs commands one after the other and stops at the first that fails |
 
 ## What the health check reads
 

@@ -20,7 +20,7 @@ Set-Content (Join-Path $data 'presets\SIM.txt') -Encoding utf8 -Value @(
 . (Join-Path $PSScriptRoot 'simfc.ps1')
 
 # ---------------------------------------------------------------- stand-ins for the USB side
-$script:sent = @(); $script:saves = 0; $script:answers = @()
+$script:sent = @(); $script:saves = 0; $script:runs = 0; $script:answers = @()
 $script:swapTo = $null; $script:swapIn = 0   # the drone the cable moves to, after this many more sessions
 $bfAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'bf.ps1'), [ref]$null, [ref]$null)
 $rule = $bfAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Other-Drone' }, $true)
@@ -31,7 +31,10 @@ function Run-BF([string[]]$commands, [bool]$save) {
     if ($script:swapTo) { if ($script:swapIn -le 0) { $script:fc = $script:swapTo; $script:swapTo = $null } else { $script:swapIn-- } }
     # bf.ps1's own id check (-RequireId), with its own rule: before anything is sent
     if ($script:requireId) { $no = Other-Drone $script:fc.id $script:requireId; if ($no) { throw $no } }
-    $script:sent += $commands; if ($save) { $script:saves++ }; return (Sim-FC $commands $save) }
+    $script:sent += $commands; $script:runs++
+    $o = Fc-Session $commands $save ([bool]$script:atomic)
+    if ($save -and -not ($script:atomic -and $o -match 'REJECTED')) { $script:saves++ }
+    return $o }
 function Read-Answer { $a = 'n'; if ($script:answers.Count) { $a = $script:answers[0]; $script:answers = @($script:answers | Select-Object -Skip 1) }; Write-Host $a; return $a }
 
 # Runs one console line and returns everything it printed as text
@@ -498,7 +501,10 @@ Check 'a port in use is tried again a few times, then said so' ($script:tries -e
 function Run-BF([string[]]$commands, [bool]$save) {
     if ($script:swapTo) { if ($script:swapIn -le 0) { $script:fc = $script:swapTo; $script:swapTo = $null } else { $script:swapIn-- } }
     if ($script:requireId) { $no = Other-Drone $script:fc.id $script:requireId; if ($no) { throw $no } }
-    $script:sent += $commands; if ($save) { $script:saves++ }; return (Sim-FC $commands $save) }
+    $script:sent += $commands; $script:runs++
+    $o = Fc-Session $commands $save ([bool]$script:atomic)
+    if ($save -and -not ($script:atomic -and $o -match 'REJECTED')) { $script:saves++ }
+    return $o }
 # ---------------------------------------------------------------- the session: bind first, this drone only
 $script:cur = $null   # as in a window just opened
 $script:fc = New-FC 'cdcd66660000222233334444' 'SES20'
@@ -556,24 +562,97 @@ $copy = @(Get-ChildItem (Join-Path $data 'quads') -Filter '*_adad1111_after.txt'
 Check 'moved before the reading back: not taken for a confirmation, and not saved as this drone''s copy' ($mine.rates.yaw_srate -eq '19' -and (Preset 'SWP') -eq $was -and $o.Contains((T 'f_otherdrone' 'bdbd2222' 'adad1111')) -and -not (Has $o 'ok_remembered') -and -not $copy.Contains($other.id))
 # bf.ps1 itself, on a pretend port: what it sends, in order, and what it refuses
 $bfText = (Get-Content (Join-Path $repo 'bf.ps1') -Raw) -replace 'function Open-Port\(', "function Open-Port([string]`$n) { return `$global:fakePort }`nfunction Open-Real(" -replace '-Milliseconds \d{3,4}', '-Milliseconds 5' -replace 'idleMs = \d+', 'idleMs = 60' -replace 'Read-Reply 1500', 'Read-Reply 60'
-function Bf-Run([string]$drone, [string]$want, [bool]$knows) {
-    $global:fake = @{ out = ''; got = @(); drone = $drone; knows = $knows }
+function Bf-Run([string]$drone, [string]$want, [bool]$knows, [bool]$all, [string]$refused = '-') {
+    $global:fake = @{ out = ''; got = @(); drone = $drone; knows = $knows; refused = $refused }
     $global:fakePort = New-Object psobject -Property @{ IsOpen = $true }
     $global:fakePort | Add-Member ScriptProperty BytesToRead { $global:fake.out.Length }
     $global:fakePort | Add-Member ScriptMethod ReadExisting { $t = $global:fake.out; $global:fake.out = ''; $t }
     $global:fakePort | Add-Member ScriptMethod DiscardInBuffer { $global:fake.out = '' }
     $global:fakePort | Add-Member ScriptMethod Write { param($t) if ($t -eq '#') { $global:fake.out = "Entering CLI Mode, type 'exit' to return`r`n# " } }
     $global:fakePort | Add-Member ScriptMethod WriteLine { param($t) $global:fake.got += $t
-        $a = ''; if ($t -eq 'mcu_id' -and -not $global:fake.knows) { $a = '###ERROR: UNKNOWN COMMAND###' } elseif ($t -in 'mcu_id', 'diff all') { $a = "mcu_id $($global:fake.drone)" }
+        $a = ''; if ($t -eq 'mcu_id' -and -not $global:fake.knows) { $a = '###ERROR: UNKNOWN COMMAND###' } elseif ($t -in 'mcu_id', 'diff all') { $a = "mcu_id $($global:fake.drone)" } elseif ($t -eq $global:fake.refused) { $a = '###ERROR IN set: INVALID VALUE###' }
         $global:fake.out += "$t`r`n$a`r`n# " }
     $global:fakePort | Add-Member ScriptMethod Close { }; $global:fakePort | Add-Member ScriptMethod Dispose { }
-    $err = ''; try { [void](& ([scriptblock]::Create($bfText)) -Port 'COM99' -Commands 'set yaw_srate = 19' -Save -RequireId $want) } catch { $err = "$($_.Exception.Message)" }
+    $err = ''; try { [void](& ([scriptblock]::Create($bfText)) -Port 'COM99' -Commands 'set yaw_srate = 19' -Save -AllOrNothing:$all -RequireId $want) } catch { $err = "$($_.Exception.Message)" }
     return "$($global:fake.got -join ', ') | $err"
 }
 Check 'bf.ps1 asks the drone for its id, then writes and saves' ((Bf-Run $one.id $one.id $true) -eq 'mcu_id, set yaw_srate = 19, save | ')
 Check 'bf.ps1 leaves another drone alone, even one whose id starts the same, and lets it go' ((Bf-Run $two.id $one.id $true) -eq "mcu_id, exit | Different drone: $($two.id) (bound: $($one.id))" -and (Bf-Run $other.id $one.id $true) -eq 'mcu_id, exit | Different drone: bdbd2222 (bound: acdc1111)')
 Check 'bf.ps1 finds the id in the config where the firmware has no mcu_id command' ((Bf-Run $one.id $one.id $false) -eq 'mcu_id, diff all, set yaw_srate = 19, save | ')
 Check 'bf.ps1 writes nothing when the id cannot be read' ((Bf-Run '' $one.id $true) -eq 'mcu_id, diff all, exit | Could not read the drone id.')
+# ---------------------------------------------------------------- several commands on one line
+Set-Content (Join-Path $data 'presets\LNA.txt') -Encoding utf8 -Value @('# rates and a curve', 'set roll_srate = 25', 'set yaw_srate = 15', 'set thr_mid = 100', 'set thr_expo = 78')
+Set-Content (Join-Path $data 'presets\LNB.txt') -Encoding utf8 -Value @('# rates only', 'set roll_rc_rate = 5', 'set roll_srate = 18', 'set deadband = 7')
+$lna = Preset 'LNA'
+$script:waits = @(); function Busy([int]$ms) { $script:waits += $ms }
+function New-Line-Drone { $script:fc = New-FC 'cafe11110000222233334444' 'LNA20'; Set-Content (Join-Path $data 'presets\LNA.txt') $lna -Encoding utf8 -NoNewline; $o = Line "$($C.bind) LNA"; $script:runs = 0; $script:waits = @(); $script:sent = @() }
+function Fc-Text { return (@(foreach ($sec in 'master', 'profile', 'rates') { foreach ($k in $script:fc[$sec].Keys) { "$k=$($script:fc[$sec][$k])" } }) + "beeps=$($script:fc.beeps)") -join ' ' }
+$four = @($C.fix_ctl, $C.set_thr, $C.yaw_more, $C.pid_stiffer)
+New-Line-Drone; $before = $script:saves; foreach ($l in $four) { $o = Line $l @('y') }
+$byHand = Fc-Text; $handFile = Preset 'LNA'; $handRuns = $script:runs
+Check 'typed one by one the four settings take four saves' ($script:saves -eq $before + 4 -and $handRuns -eq 12)
+New-Line-Drone; $before = $script:saves; $o = Line ($four -join ' && ') @('y')
+Check 'joined with && they are one save and one reading back, with the same result on the drone and in the profile' ($script:saves -eq $before + 1 -and $script:runs -eq 3 -and (Fc-Text) -eq $byHand -and (Preset 'LNA') -eq $handFile)
+Check 'the group ends in one confirmation, and waits for the drone''s restart no more than one setting does' ($o.Contains((T 'b_done' 'LNA cafe1111' '').Substring(0, 24)) -and ($script:waits -join ' ') -eq '2000 3000 2000 3000')
+New-Line-Drone; $o = Line "$($C.yaw_more)&&$($C.yaw_more)"; $a = Val 'yaw_srate'; New-Line-Drone; $o = Line (Again $C.yaw_more 2)
+Check 'a later command starts from what the one before it left; spaces do not matter' ($a -eq (Val 'yaw_srate') -and $a -eq '23')
+$script:fc = New-FC 'cafe22220000222233334444' 'LNB20'; $script:cur = $null; $script:runs = 0; $before = $script:saves
+$o = Line "$($C.bind) LNB && $($C.fix_ctl) && $($C.sticks_on)"
+Check 'a bind in front: its reading is the group''s reading' ($script:cur.name -eq 'LNB' -and (Val 'deadband') -eq '7' -and (Preset 'LNB') -match '# sticks: on' -and $script:runs -eq 3 -and $script:saves -eq $before + 1)
+
+# all or nothing
+New-Line-Drone; $before = $script:saves; $fc0 = Fc-Text; $o = Line "$($C.yaw_more) && $($C.bfset) serialrx_provider=1 && $($C.roll_more)"
+Check 'a refused command in a group: nothing is written, to the drone or the profile' ($script:saves -eq $before -and $script:runs -eq 1 -and (Fc-Text) -eq $fc0 -and (Preset 'LNA') -eq $lna -and $o.Contains((T 'n_batchstop' "$($C.bfset) serialrx_provider=1")) -and -not (Has $o 'ok_remembered'))
+$o = Line "$($C.yaw_more) && $($C.pid_stiffer)" @('n')
+Check 'No to the PID question drops the whole group' ($script:saves -eq $before -and (Fc-Text) -eq $fc0 -and (Preset 'LNA') -eq $lna)
+New-Line-Drone; $o = Line "$($C.yaw_more) && $($C.bfset) tpa_rate=500"
+Check 'a value the drone itself refuses: it saves none of the group' ((Has $o 'f_rejected') -and $o.Contains('set tpa_rate = 500') -and -not $o.Contains('set yaw_srate') -and (Fc-Text) -eq $fc0 -and (Preset 'LNA') -eq $lna -and (Has $o 'n_batchnone') -and (Has $o 'n_batchkeep'))
+New-Line-Drone; $mine = $script:fc; $script:swapTo = New-FC 'beef11110000222233334444' 'LNX'; $script:swapIn = 1
+$o = Line "$($C.yaw_more) && $($C.roll_more)"
+Check 'the cable moved to another drone before the save: neither drone nor the profile changes' ($script:fc.id -like 'beef*' -and $script:fc.rates.yaw_srate -eq '15' -and $mine.rates.yaw_srate -eq '15' -and (Preset 'LNA') -eq $lna -and (Has $o 'n_batchkeep'))
+New-Line-Drone; $script:swapTo = New-FC 'beef11110000222233334444' 'LNX'; $script:swapIn = 2; $o = Line "$($C.yaw_more) && $($C.roll_more)"
+Check 'not confirmed by the reading back: the profile stays, and the session too' ((Preset 'LNA') -eq $lna -and $script:cur.name -eq 'LNA' -and (Has $o 'b_problems') -and $presets -notmatch 'batch')
+New-Line-Drone; $o = Line ("$(Again $C.yaw_more 100) && $(Again $C.yaw_more 2) && $($C.roll_more)")
+Check 'a command already at its limit is passed over, the rest is written' ($o.Contains((T 'n_limit' (T 'ax_yaw').ToLower())) -and (Val 'roll_srate') -eq '18')
+$script:runs = 0; $o = Line "$($C.ptune) LNA $($C.yaw_more) && $($C.ptune) LNB $($C.roll_more)"
+Check 'saved profiles only: no drone is touched' ($script:runs -eq 0 -and (Preset 'LNB') -match 'set roll_srate = 21')
+
+# lines refused before anything runs
+New-Line-Drone; $fc0 = Fc-Text; $started = @()
+foreach ($l in "$($C.yaw_more) && ", "&& $($C.yaw_more)", "$($C.yaw_more) && && $($C.roll_more)", "$($C.status) |", '|', "$($C.yaw_more) && $($C.unknown)", "$($C.yaw_more) | $($C.unknown)", "$($C.yaw_more) | $($C.pid)", "$($C.yaw_more) | $($C.exit)",
+    "$($C.yaw_more) && $($C.status)", "$($C.yaw_more) && $($C.motors)", "$($C.yaw_more) && $($C.info)", "$($C.yaw_more) && $($C.restore)", "$($C.yaw_more) && $($C.rem) LNB", "$($C.yaw_more) && $($C.edit)", "$($C.yaw_more) && $($C.pid_edit)", "$($C.yaw_more) && $($C.bfset) tpa", "$($C.bind_ls) && $($C.yaw_more)", "$($C.yaw_more) && $($C.bind) LNB") {
+    $o = Line $l; if (-not (Has $o 'n_linenot') -or $script:runs -ne 0) { $started += $l }
+}
+Check "a line that cannot run as a whole does not start: $($started -join ' ; ')" ($started.Count -eq 0 -and (Fc-Text) -eq $fc0 -and (Preset 'LNA') -eq $lna)
+$o = Line "$($C.bfset) pilot_name=A&B && $($C.bfset) craft_name=`"X && Y`""
+Check 'one & and a sign inside quotes belong to the text' ((Val 'pilot_name') -eq 'A&B' -and (Val 'craft_name') -match '^"?X && Y"?$')
+
+# one after the other
+New-Line-Drone; $before = $script:saves; $o = Line "$($C.yaw_more) | $($C.roll_more) | $($C.status)"
+Check '| runs the commands in order, each with its own visit' ($script:saves -eq $before + 2 -and (Val 'yaw_srate') -eq '19' -and (Val 'roll_srate') -eq '18' -and $o.Contains((T 'good_status')) -and $script:runs -eq 7)
+Check 'between two of them the only wait is for the drone''s restart' (($script:waits -join ' ') -eq ((@('2000 3000') * 6) -join ' '))
+New-Line-Drone; $o = Line "$($C.prof) LNA | $($C.status)"
+Check 'no wait after a command that left the drone alone' ($script:waits.Count -eq 0 -and $script:runs -eq 1)
+New-Line-Drone; $script:cur = $null; $before = $script:saves; $o = Line "$($C.fix_ctl) | $($C.yaw_more) | $($C.status)"
+Check 'a failed command stops the line and says what was left' ((Has $o 'f_nobind') -and $script:runs -eq 0 -and $o.Contains((T 'n_linestop' "$($C.yaw_more) | $($C.status)")))
+New-Line-Drone; $script:fc.gyro = 'NONE'; $o = Line "$($C.status) | $($C.motors)"
+Check 'a red verdict stops the line: the motors do not run' (-not (@($script:sent) -match '^motor'))
+New-Line-Drone; $script:fc.volts = 2960; $o = Line "$($C.status) | $($C.motors)"
+Check 'a yellow one does not, and the motors start with no question (user, 2026-12-26)' ([bool](@($script:sent) -match '^motor') -and $o.Contains($green))
+New-Line-Drone; $script:typed = @{ cancel = 1 }; $o = Line "$($C.edit) | $($C.thr_edit) | $($C.pid_edit) | $($C.yaw_more)"
+Check 'editors left with Esc change nothing and the line goes on' ((Val 'yaw_srate') -eq '19' -and (Val 'roll_srate') -eq '15' -and -not $o.Contains((T 'n_linestop' '')))
+New-Line-Drone; $script:typed = @{ roll_srate = '300' }; $script:toProfile = $true; $o = Line "$($C.edit) | $($C.yaw_more)"
+Check 'an editor saved with Enter: written, and the line goes on' ((Val 'roll_srate') -eq '30' -and (Val 'yaw_srate') -eq '19'); $script:typed = @{}
+$script:choice = $null; New-Line-Drone; $o = Line "$($C.bind_ls) | $($C.yaw_more)"
+Check 'no name chosen in the list of profiles: the line stops' ((Val 'yaw_srate') -eq '15' -and $script:runs -eq 0)
+New-Line-Drone; $before = $script:saves; $o = Line "$($C.bind) LNA | $($C.fix_ctl) && $($C.yaw_more) | $($C.status)"
+Check 'both signs in one line: && binds tighter' ($script:saves -eq $before + 1 -and $script:runs -eq 5 -and (Val 'yaw_srate') -eq '19' -and $o.Contains((T 'good_status')))
+if ('??' -match "^($(T 'rx_and'))`$") {
+    New-Line-Drone; $before = $script:saves; $o = Line "$($C.fix_ctl) ?? $($C.yaw_more) / $($C.status)"
+    Check 'the same keys on another keyboard layout, ?? and /, mean the same' ($script:saves -eq $before + 1 -and (Val 'yaw_srate') -eq '19' -and $o.Contains((T 'good_status')))
+}
+Check 'the whole group reaches bf.ps1 as one session that saves all or nothing' ((Bf-Run $one.id $one.id $true $true) -eq 'mcu_id, set yaw_srate = 19, save | ' -and (Bf-Run $one.id $one.id $true $true 'set yaw_srate = 19') -eq 'mcu_id, set yaw_srate = 19, exit | ' -and (Bf-Run $one.id $one.id $true $false 'set yaw_srate = 19') -eq 'mcu_id, set yaw_srate = 19, save | ')
+function Busy([int]$ms) { }
 # ---------------------------------------------------------------- set -p NAME: a saved profile changed offline
 $n0 = $script:sent.Count; $s0 = $script:saves
 $o = Line "$($C.ptune) dif $($C.roll_more)"
