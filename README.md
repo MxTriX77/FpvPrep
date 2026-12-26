@@ -38,7 +38,7 @@ Double-click `FPV.cmd`. Keep Betaflight Configurator closed or disconnected: onl
 | `status -p NAME`, `status -p NAME -diff` | What a saved profile holds, read from its file: no drone and no USB needed. With `-diff` it is set against the standard set and what differs is marked. |
 | `rm NAME` | Removes a saved profile, after asking. A copy is kept in `quads\`. The standard set cannot be removed. |
 | `restore` | Puts the drone back as it was when first bound: shows what it will change, asks, then writes. The profile is not touched. |
-| `pid -m` | The same editor on the PID values the drone holds now (roll and pitch P, I, D, D min; yaw P and I), written as typed. Saved to the profile they become what every drone of the type gets, and what `pid stiffer` and `pid softer` scale from. |
+| `pid -m` | The same editor on the PID values the drone holds now (roll and pitch P, I, D, D min, or D max on Betaflight 2025.12 and newer; yaw P and I), written as typed. Saved to the profile they become what every drone of the type gets, and what `pid stiffer` and `pid softer` scale from. |
 | `radio` | Reads an EdgeTX radio's stick calibration in USB storage mode. Read only. |
 | `clear` (or `cls`) | Clears the screen. The bound drone stays bound. |
 | `help`, `exit` | |
@@ -79,6 +79,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.12 | Throttle works on Betaflight 2025.12 and 2026.6 too: set throttle, softer / stiffer, throttle -m, set liftoff, bfset, status -diff and restore follow the curve of the firmware on the drone |
 | 2.13 | info and bind NAME -info: what is in the drone. status reads Betaflight 2025.12 and 2026.6, which print it another way: before, a healthy drone on them came out as no gyro, no battery and a red verdict |
 | 2.14 | clear (or cls) empties the screen |
+| 2.14.1 | PID on Betaflight 2025.12 and 2026.6: pid stiffer / softer, pid -m, set rates, bfset, status -diff and restore handle the upper D number, d_max. Before, softer / stiffer left it where it was, and status -diff and restore skipped roll and pitch PID. PID saved from a 4.5 drone is written to a newer one under its own names, and the other way round |
 
 ## What the health check reads
 

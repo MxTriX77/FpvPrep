@@ -49,7 +49,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.14'
+$VERSION = '2.14.1'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:motorLog = ''
 
@@ -321,6 +321,9 @@ function Save-Preset([string]$name, $add) {
         $all = Read-Settings $stdFile; foreach ($k in $add.Keys) { $all[$k] = $add[$k] }; $add = $all
     }
     Write-Settings $file $add $h
+    # the D pair is kept under one naming only (see Pid-For): the names just saved replace the other
+    $drop = ''; if ($add.Contains('d_max_roll')) { $drop = 'min' } elseif ($add.Contains('d_min_roll')) { $drop = 'max' }
+    if ($drop) { Set-Content $file @(Get-Content $file -Encoding UTF8 | Where-Object { $_ -notmatch "^\s*set d_${drop}_(roll|pitch) = " }) -Encoding utf8 }
     Log "$name preset updated: $(Pairs $add)"
 }
 # What this drone should have: its type's settings with its own tweaks on top. A type with no
@@ -869,7 +872,8 @@ function Do-Fix([string]$rest) {
         # Always written in full, whether or not the drone already has the values: the command is
         # the decision (user, 2026-10-09: "write and apply rates regardless"). The throttle curve
         # is left out: that is set throttle.
-        foreach ($k in $w.want.Keys) { if ($k -notin 'thr_mid', 'thr_expo', 'thr_hover') { $todo[$k] = $w.want[$k] } }
+        $ctlSet = Pid-For $w.want $d.vals
+        foreach ($k in $ctlSet.Keys) { if ($k -notin 'thr_mid', 'thr_expo', 'thr_hover') { $todo[$k] = $ctlSet[$k] } }
         $level = Stiff-Level $name
         if ($level -ne 0 -and $null -ne $d.vals['p_roll']) {
             $pw = Pid-Wanted (Pid-Base $d $name) $level
@@ -1642,15 +1646,36 @@ function Do-RemoveProfile([string]$name) {
 # higher hover throttle leaves the loop 4-32 % weaker than when the drone was tuned empty.
 # The level is kept per quad type ("# stiffness: N" in its settings file); each drone's original
 # values are recorded the first time it is touched, so levels never compound.
-$pidKeys = 'p_roll', 'i_roll', 'd_roll', 'd_min_roll', 'p_pitch', 'i_pitch', 'd_pitch', 'd_min_pitch'
+$pidKeys = 'p_roll', 'i_roll', 'd_roll', 'd_min_roll', 'd_max_roll', 'p_pitch', 'i_pitch', 'd_pitch', 'd_min_pitch', 'd_max_pitch'
+# D is a pair of numbers, named one way up to Betaflight 4.5 and the other way round from 2025.12 on:
+#   4.5      d_roll is the UPPER one, d_min_roll the lower (switched off at 0 or not below d_roll)
+#   2025.12  d_roll is the LOWER one, d_max_roll the upper (switched off when not above d_roll)
+# What the firmware does between the two is the same (pid.c, pid_init.c of 4.5.2, 2025.12.5 and
+# 2026.6.0-rc2). Returns the settings with the pair under the names this drone has.
+function Pid-For($h, $vals) {
+    $out = [ordered]@{}; foreach ($k in $h.Keys) { $out[$k] = $h[$k] }
+    foreach ($a in 'roll', 'pitch') {
+        $has = 'd_min'; $needs = 'd_max'; if ($null -eq $vals["d_max_$a"]) { $has = 'd_max'; $needs = 'd_min' }
+        if ($null -eq $vals["${needs}_$a"] -or $null -eq $h["d_$a"] -or $null -eq $h["${has}_$a"]) { continue }
+        $one = [int]$h["d_$a"]; $two = [int]$h["${has}_$a"]
+        $low = $one; $up = $two; if ($has -eq 'd_min') { $low = $two; $up = $one }
+        if ($low -le 0 -or $low -ge $up) { $low = $one; $up = $one }   # switched off: D is d_roll alone
+        $out.Remove("${has}_$a")
+        if ($needs -eq 'd_max') { $out["d_$a"] = $low; $out["d_max_$a"] = $up } else { $out["d_$a"] = $up; $out["d_min_$a"] = $low }
+    }
+    return $out
+}
 function Pid-Base($d, [string]$type = '') {
     if ($type) {
         # PID values typed into the type's profile (pid -m) come first: levels scale from those
         $own = Read-Settings (Join-Path $presets "$type.txt"); $typed = [ordered]@{}
         foreach ($k in $pidKeys) { if ($own.Contains($k)) { $typed[$k] = $own[$k] } }
-        if ($typed.Count) { return $typed }
+        if ($typed.Count) { return (Pid-For $typed $d.vals) }
     }
+    # a newer drone has a record of its own: one under the older names is from before a change of
+    # firmware, or from another drone whose id starts the same
     $file = Join-Path $quads "pid0_$($d.id).txt"
+    if ($null -ne $d.vals['d_max_roll']) { $file = Join-Path $quads "pid0_$($d.id)_dmax.txt" }
     if (-not (Test-Path $file)) {
         $h = [ordered]@{}; foreach ($k in $pidKeys) { if ($null -ne $d.vals[$k]) { $h[$k] = $d.vals[$k] } }
         Write-Settings $file $h @('# PID values this drone had when first seen')
@@ -1677,8 +1702,8 @@ function Set-Stiff-Level([string]$name, [int]$level) {
 }
 function Signed([int]$n) { if ($n -gt 0) { return "+$n" }; return "$n" }
 
-# pid -m: the same editor on the PID values the drone holds now (roll and pitch P, I, D, D min;
-# yaw P and I). The pilot's own numbers, written as typed. Saved to the profile they become what
+# pid -m: the same editor on the PID values the drone holds now (roll and pitch P, I, D, D min or
+# D max; yaw P and I). The pilot's own numbers, written as typed. Saved to the profile they become what
 # every drone of the type gets and what pid stiffer / softer scales from, and the level goes back to 0.
 function Do-PidEdit {
     $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -1697,7 +1722,7 @@ function Do-PidEdit {
     [void](Pid-Base $d)   # keep the record of how the drone arrived before anything is typed over it
     $fields = @()
     foreach ($a in 'roll', 'pitch', 'yaw') {
-        $parts = @(@('p', 'P'), @('i', 'I'), @('d', 'D'), @('d_min', 'D min')); if ($a -eq 'yaw') { $parts = @(@('p', 'P'), @('i', 'I')) }
+        $parts = @(@('p', 'P'), @('i', 'I'), @('d', 'D'), @('d_min', 'D min'), @('d_max', 'D max')); if ($a -eq 'yaw') { $parts = @(@('p', 'P'), @('i', 'I')) }
         foreach ($pt in $parts) {
             $key = "$($pt[0])_$a"
             if ($null -eq $d.vals[$key]) { continue }
@@ -1744,6 +1769,11 @@ function Do-Stiff([int]$dir) {
     if ($new -eq $old) { Note (T 'n_stifflimit' (Signed $old)); return }
     $want = Pid-Wanted $base $new
     foreach ($a in 'roll', 'pitch') {
+        if ($null -ne $d.vals["d_max_$a"]) {   # d_roll is the lower D here, so the upper one is shown too
+            $ks = "p_$a", "i_$a", "d_$a", "d_max_$a"
+            Kv (T 'df_pidmax' (T "ax_$a").ToLower()) "$(($ks | ForEach-Object { $d.vals[$_] }) -join ' / ') -> $(($ks | ForEach-Object { $want[$_] }) -join ' / ')"
+            continue
+        }
         Kv (T 'kv_pid' (T "ax_$a").ToLower()) "$($d.vals["p_$a"]) / $($d.vals["i_$a"]) / $($d.vals["d_$a"]) -> $($want["p_$a"]) / $($want["i_$a"]) / $($want["d_$a"])"
     }
     Kv (T 'kv_level') "$(Signed $old) -> $(Signed $new)"
@@ -1887,6 +1917,9 @@ function Do-Bfset([string]$rest) {
         if ($pidKeys -contains $key) {
             $typed = [ordered]@{}; foreach ($k in $pidKeys) { if ($have.Contains($k)) { $typed[$k] = $have[$k] } }
             if (-not $typed.Count) { Fail (T 'f_bfpid' $NAME); return }
+            # the profile holds the D pair under one naming only (see Pid-For)
+            $pair = ''; if ($key -match '^d_min_') { $pair = $key -replace 'min', 'max' } elseif ($key -match '^d_max_') { $pair = $key -replace 'max', 'min' }
+            if ($pair -and $typed.Contains($pair)) { Fail (T 'f_bfdpair' $NAME $pair $key); return }
             $have = Pid-Wanted $typed (Stiff-Level $name)
         }
         elseif ($key -match '^thr_(mid|expo|hover)$') {
@@ -1990,7 +2023,7 @@ function Do-Status {
 # ---------------------------------------------------------------- status -diff, restore
 # What the tool can change on a drone, and so what is compared with how the drone arrived.
 $trackKeys = @('rates_type') + @('roll', 'pitch', 'yaw' | ForEach-Object { "${_}_rc_rate"; "${_}_srate"; "${_}_expo" }) +
-             'thr_mid', 'thr_hover', 'thr_expo', 'p_roll', 'i_roll', 'd_roll', 'd_min_roll', 'p_pitch', 'i_pitch', 'd_pitch', 'd_min_pitch', 'p_yaw', 'i_yaw',
+             'thr_mid', 'thr_hover', 'thr_expo', 'p_roll', 'i_roll', 'd_roll', 'd_min_roll', 'd_max_roll', 'p_pitch', 'i_pitch', 'd_pitch', 'd_min_pitch', 'd_max_pitch', 'p_yaw', 'i_yaw',
              'deadband', 'yaw_deadband', 'rc_smoothing_auto_factor', 'vbat_sag_compensation', 'feedforward_transition', 'feedforward_jitter_factor', 'feedforward_boost',
              'osd_stick_overlay_left_pos', 'osd_stick_overlay_right_pos', 'osd_stick_overlay_radio_mode', 'osd_ah_pos', 'craft_name'
 # The values of a config listing, taken from its active PID profile and active rate profile
@@ -2041,10 +2074,15 @@ function Orig-Values([string]$id) {
     # a record made before this tool knew thr_hover: the first listing has it, unless it was at the
     # firmware's default, 50
     if ((Thr-Newer $id) -and -not $h.Contains('thr_hover')) { $h['thr_hover'] = $(if ($null -ne $v['thr_hover']) { $v['thr_hover'] } else { '50' }) }
+    # the same for d_max_roll and d_max_pitch, 40 and 46 by default. A record under the older names is
+    # not from this firmware: roll and pitch PID then stay unknown, neither compared nor restored
+    if ((Thr-Newer $id) -and $before.Count -and -not $h.Contains('d_min_roll')) {
+        foreach ($m in @(@('d_max_roll', '40'), @('d_max_pitch', '46'))) { if (-not $h.Contains($m[0])) { $h[$m[0]] = $(if ($null -ne $v[$m[0]]) { $v[$m[0]] } else { $m[1] }) } }
+    }
     return $h
 }
 # The rows of the comparison: a label, the settings behind it, and how to show their values
-function Diff-Rows([bool]$hover) {
+function Diff-Rows([bool]$hover, [bool]$dmax) {
     $rows = @()
     $dps = (T 'unit_dps')
     $vis = { param($v) if ((([int]$v) -band 0x3800) -ne 0) { (T 'w_on').ToLower() } else { (T 'w_off').ToLower() } }
@@ -2055,7 +2093,8 @@ function Diff-Rows([bool]$hover) {
     }
     $tk = @('thr_mid', 'thr_expo'); if ($hover) { $tk = @('thr_mid', 'thr_hover', 'thr_expo') }
     $rows += @{ label = (T 'kv_thr'); keys = $tk; show = { param($h, $k) (($k | ForEach-Object { $h[$_] }) -join ' / ') }; kind = 'thr' }
-    foreach ($a in 'roll', 'pitch') { $rows += @{ label = (T 'df_pid4' (T "ax_$a").ToLower()); keys = @("p_$a", "i_$a", "d_$a", "d_min_$a"); show = { param($h, $k) (($k | ForEach-Object { $h[$_] }) -join ' / ') }; kind = 'pid' } }
+    $lbl = 'df_pid4'; $pair = 'd_min'; if ($dmax) { $lbl = 'df_pidmax'; $pair = 'd_max' }
+    foreach ($a in 'roll', 'pitch') { $rows += @{ label = (T $lbl (T "ax_$a").ToLower()); keys = @("p_$a", "i_$a", "d_$a", "${pair}_$a"); show = { param($h, $k) (($k | ForEach-Object { $h[$_] }) -join ' / ') }; kind = 'pid' } }
     $rows += @{ label = (T 'df_pid2' (T 'ax_yaw').ToLower()); keys = @('p_yaw', 'i_yaw'); show = { param($h, $k) "$($h[$k[0]]) / $($h[$k[1]])" } }
     $rows += @{ label = (T 'df_deadband'); keys = @('deadband', 'yaw_deadband'); show = { param($h, $k) "$($h[$k[0]]) / $($h[$k[1]])" } }
     $rows += @{ label = (T 'df_smooth'); keys = @('rc_smoothing_auto_factor'); show = { param($h, $k) "$($h[$k[0]])" } }
@@ -2102,7 +2141,7 @@ function Diff-Steps($row, $orig, $now) {
 }
 # Compares the drone with how it arrived. Returns the rows with .old, .new and .changed filled in.
 function Diff-Compare($d, $orig) {
-    $rows = @(Diff-Rows ($null -ne $d.vals['thr_hover'])) + @(Raw-Rows $orig)
+    $rows = @(Diff-Rows ($null -ne $d.vals['thr_hover']) ($null -ne $d.vals['d_max_roll'])) + @(Raw-Rows $orig)
     foreach ($r in $rows) {
         $known = -not @($r.keys | Where-Object { $null -eq $orig[$_] -or $null -eq $d.vals[$_] }).Count
         $r.known = $known; $r.changed = $false
@@ -2144,7 +2183,7 @@ function Do-Profile([string]$name, [bool]$diff) {
     if (-not (Test-Path $file)) { Fail (T 'f_nopreset' $NAME); return }
     $own = Read-Settings $file; $std = Read-Settings $stdFile
     $rows = @()
-    foreach ($r in (@(Diff-Rows ($own.Contains('thr_hover'))) + @(Raw-Rows $own))) {
+    foreach ($r in (@(Diff-Rows ($own.Contains('thr_hover')) ($own.Contains('d_max_roll'))) + @(Raw-Rows $own))) {
         if (@($r.keys | Where-Object { $null -eq $own[$_] }).Count) { continue }
         $r.new = & $r.show $own $r.keys; $r.old = '-'; $r.changed = $false
         if ($diff) {

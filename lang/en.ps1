@@ -217,6 +217,7 @@
     f_bfchars = 'Latin letters, digits and signs only'
     f_bfown = '{0} is for one drone, not for a profile. Bind the drone and write it there'
     f_bfpid = 'the profile of {0} has no PID numbers of its own. Do it with the drone on USB'
+    f_bfdpair = 'the PID of {0} is kept with {1}, it has no {2}'
     w_bfpower = 'this can take away full throttle power. Check lift-off before a loaded flight'
     b_bflist = '{0}  //  SETTINGS: {1}'
 
@@ -287,7 +288,7 @@
     df_none = 'no saved copy of how this drone arrived'
     df_bar = '{0}  //  CHANGED: {1} of {2}  //  {3}'
     df_same_bar = '{0}  //  AS IT ARRIVED  //  {1}'
-    df_pid4 = '{0} P / I / D / Dmin'; df_pid2 = '{0} P / I'
+    df_pid4 = '{0} P / I / D / Dmin'; df_pidmax = '{0} P / I / D / Dmax'; df_pid2 = '{0} P / I'
     df_deadband = 'deadband, sticks / yaw'
     df_smooth = 'stick smoothing'
     df_sag = 'battery sag compensation'

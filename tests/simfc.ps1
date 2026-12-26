@@ -21,6 +21,12 @@ function New-FC([string]$id = '5150aaaa1111222233334444', [string]$craft = 'SIM2
                             throttle_limit_type = 'OFF'; throttle_limit_percent = '100' }
     }
 }
+# The same board on Betaflight 2025.12 or newer: a third throttle number, and the D pair named the
+# other way round (d_roll is the lower number there, d_max_roll the upper)
+function Set-Newer($f, [string]$fw) {
+    $f.fw = $fw; $f.rates.thr_hover = '50'
+    foreach ($a in 'roll', 'pitch') { $f.profile["d_max_$a"] = $f.profile["d_$a"]; $f.profile["d_$a"] = $f.profile["d_min_$a"]; $f.profile.Remove("d_min_$a") }
+}
 function Sim-FC([string[]]$commands, [bool]$save) {
     $fc = $script:fc; $o = @(); $staged = @(); $rejected = @(); $first = $true; $beepOff = $false; $beepOn = $false
     foreach ($c in $commands) {
@@ -79,6 +85,13 @@ function Sim-FC([string[]]$commands, [bool]$save) {
                 if ($fc.mixer) { $o += "mixer $($fc.mixer)"; $o += '' }
                 if (-not $fc.beeps) { $o += 'beeper -GYRO_CALIBRATED'; $o += 'beeper -RX_LOST' }
                 $o += '# master'; $o += "set craft_name = $($fc.master.craft_name)"; $o += ''
+                if ($fc.profile.Contains('d_max_roll')) {
+                    $o += 'profile 0'; $o += ''; $o += '# profile 0'
+                    foreach ($k in 'p_roll', 'd_roll', 'd_pitch') { $o += "set $k = $($fc.profile[$k])" }
+                    if ($fc.profile.d_max_roll -ne '40') { $o += "set d_max_roll = $($fc.profile.d_max_roll)" }
+                    if ($fc.profile.d_max_pitch -ne '46') { $o += "set d_max_pitch = $($fc.profile.d_max_pitch)" }
+                    $o += ''; $o += '# restore original profile selection'; $o += 'profile 0'; $o += ''
+                }
                 # four rate profiles as a real board lists them: the active one (0), then three the
                 # console never writes to; a value equal to the firmware default is not listed
                 for ($n = 0; $n -lt 4; $n++) {

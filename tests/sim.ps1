@@ -652,7 +652,7 @@ $script:typed = @{}
 # From 2025.12 on the curve has a third number, thr_hover, and the older two mean something else. The
 # type's curve stays in the older numbers; the drone gets the closest curve of its own kind.
 $real = '2026.6.0-rc2 Sep  9 2026 / 18:26:35 (norevision) MSP API: 1.48'
-function New-Newer([string]$id, [string]$craft) { $f = New-FC $id $craft; $f.fw = $real; $f.rates.thr_hover = '50'; return $f }
+function New-Newer([string]$id, [string]$craft) { $f = New-FC $id $craft; Set-Newer $f $real; return $f }
 function Curve3 { return "$(Val 'thr_mid') / $(Val 'thr_hover') / $(Val 'thr_expo')" }
 Check 'the newer curve is worked out as the firmware does (numbers done by hand)' (((Thr-Table 30 70 22) -join ' ') -match '^0 99 170 213 246 298 369 45[89] 566 692 837 1000$' -and (Thr-Table 100 25 50)[-1] -eq 500 -and ((Thr-Table 50 0 50) -join ' ') -eq '0 91 182 273 364 455 545 636 727 818 909 1000')
 foreach ($p in 25, 30, 39, 50, 62) {
@@ -745,6 +745,65 @@ $script:fc.fw = $real; $script:fc.rates.Remove('thr_hover'); $o = Line $C.set_th
 Check 'refused when a newer version shows no thr_hover' ($o.Contains((T 'f_thrnewer' '2026.6.0-rc2')) -and (Curve) -eq '50/0')
 $script:fc.fw = '4.6.0 Apr 28 2024'; $script:fc.rates.thr_hover = '50'; $o = Line $C.set_thr
 Check 'refused when an older version shows one' ($o.Contains((T 'f_thrnewer' '4.6.0')) -and (Curve3) -eq '50 / 50 / 0')
+
+# ---------------------------------------------------------------- the newer Betaflight's D pair
+# Up to 4.5: d_roll upper, d_min_roll lower. From 2025.12 on: d_roll lower, d_max_roll upper.
+# The pretend newer drone has 60 / 70 on roll and 60 / 65 on pitch.
+function Pid4([string]$a, [string]$pair = 'd_max') { return "$(Val "p_$a") / $(Val "i_$a") / $(Val "d_$a") / $(Val "${pair}_$a")" }
+Set-Content (Join-Path $data 'presets\DMX.txt') -Encoding utf8 -Value @('# rates only', 'set roll_srate = 25')
+$script:fc = New-Newer 'baba11110000222233334444' 'DMX20'; $script:fc.profile.d_max_pitch = '46'; $script:fc.profile.d_pitch = '40'
+$o = Line "$($C.bind) DMX"
+$o = Line $C.pid_stiffer @('y')
+Check 'newer firmware: pid stiffer raises both D numbers with P and I, and shows them' ((Pid4 'roll') -eq '72 / 22 / 66 / 77' -and (Pid4 'pitch') -eq '66 / 22 / 44 / 51' -and $o.Contains('65 / 20 / 60 / 70 -> 72 / 22 / 66 / 77') -and $o.Contains((T 'df_pidmax' (T 'ax_roll').ToLower())) -and (Preset 'DMX') -match '# stiffness: 1')
+$o = Line (Again $C.pid_stiffer 2) @('y')
+Check 'newer firmware: three steps are 30 % of the original, not compounded' ((Pid4 'roll') -eq '85 / 26 / 78 / 91')
+$o = Line (Again $C.pid_softer 2) @('y'); $o = Line $C.diff
+Check 'newer firmware: status -diff shows roll and pitch PID with both D numbers, in steps' ($o.Contains('65 / 20 / 60 / 70 ->  72 / 22 / 66 / 77') -and $o.Contains((T 'df_times' 1 (T 'w_stiffer').ToLower())) -and $o.Contains((T 'df_pidmax' (T 'ax_pitch').ToLower())) -and -not $o.Contains((T 'df_pid4' (T 'ax_roll').ToLower())))
+$o = Line $C.restore @('y')
+Check 'newer firmware: restore puts the PID back' ((Pid4 'roll') -eq '65 / 20 / 60 / 70' -and (Pid4 'pitch') -eq '60 / 20 / 40 / 46')
+# a record from before the tool knew d_max: the first listing has it, unless it was at the default (pitch 46 here)
+$of = Join-Path $data 'quads\orig_baba1111.txt'; Set-Content $of @(Get-Content $of | Where-Object { $_ -notmatch 'd_max' }) -Encoding utf8
+$o = Line $C.fix_ctl; $lvl = "$(Pid4 'roll') $(Pid4 'pitch')"; $o = Line $C.restore @('y')
+Check 'newer firmware: set rates applies the level, and an older arrival record is restored in full' ($lvl -eq '72 / 22 / 66 / 77 66 / 22 / 44 / 51' -and (Pid4 'roll') -eq '65 / 20 / 60 / 70' -and (Pid4 'pitch') -eq '60 / 20 / 40 / 46')
+# typed by hand on the newer drone, then the type's next drone is on 4.5
+$script:typed = @{ d_roll = '50'; d_max_roll = '64' }; $script:toProfile = $true; $script:opened = @()
+$o = Line $C.pid_edit
+Check 'newer firmware: pid -m opens both D numbers and keeps what is typed' ($script:opened -contains 'd_roll=60' -and $script:opened -contains 'd_max_roll=70' -and (Pid4 'roll') -eq '65 / 20 / 50 / 64' -and (Preset 'DMX') -match 'set d_max_roll = 64' -and -not ((Preset 'DMX') -match 'd_min'))
+$o = Line "$($C.prof) DMX"
+Check 'status -p shows the typed PID with both D numbers' ($o.Contains('65 / 20 / 50 / 64'))
+$script:fc = New-FC 'baba22220000222233334444' 'DMX21'; $n0 = $script:sent.Count
+$o = Line "$($C.bind) DMX"; $o = Line $C.fix_ctl
+Check 'a drone on 4.5 gets PID typed on a newer one under its own names: the upper D stays the upper' ($o.Contains((T 'done_ctl')) -and (Pid4 'roll' 'd_min') -eq '65 / 20 / 64 / 50' -and (Pid4 'pitch' 'd_min') -eq '60 / 20 / 46 / 40' -and -not (@($script:sent | Select-Object -Skip $n0) -match 'd_max'))
+$o = Line $C.pid_stiffer @('y')
+Check 'a drone on 4.5: pid stiffer scales from them' ((Pid4 'roll' 'd_min') -eq '72 / 22 / 70 / 55')
+# the other way: typed on 4.5, the next drone is on the newer firmware
+$script:typed = @{ d_roll = '60'; d_min_roll = '48' }
+$o = Line $C.pid_edit; $script:typed = @{}
+Check 'typed on 4.5, the profile holds the older names only' ((Preset 'DMX') -match 'set d_min_roll = 48' -and -not ((Preset 'DMX') -match 'd_max'))
+$script:fc = New-Newer 'baba33330000222233334444' 'DMX22'; $n0 = $script:sent.Count
+$o = Line "$($C.bind) DMX"; $o = Line $C.fix_ctl
+Check 'a newer drone gets PID typed on 4.5 under its own names' ($o.Contains((T 'done_ctl')) -and (Pid4 'roll') -eq '72 / 22 / 48 / 60' -and -not (@($script:sent | Select-Object -Skip $n0) -match 'd_min'))
+$o = Line $C.pid_softer @('y')
+Check 'a newer drone: pid softer scales from them' ((Pid4 'roll') -eq '65 / 20 / 43 / 54')
+$new = @{ d_roll = '1'; d_pitch = '1'; d_max_roll = '1'; d_max_pitch = '1' }; $old = @{ d_roll = '1'; d_pitch = '1'; d_min_roll = '1'; d_min_pitch = '1' }
+$a = Pid-For ([ordered]@{ d_roll = '40'; d_min_roll = '0'; d_pitch = '40'; d_min_pitch = '45' }) $new; $b = Pid-For ([ordered]@{ d_roll = '40'; d_max_roll = '0'; d_pitch = '40'; d_max_pitch = '40' }) $old
+Check 'a D pair that is switched off stays off, at the same D' ("$($a.d_roll) $($a.d_max_roll) $($a.d_pitch) $($a.d_max_pitch)" -eq '40 40 40 40' -and "$($b.d_roll) $($b.d_min_roll) $($b.d_pitch) $($b.d_min_pitch)" -eq '40 40 40 40')
+# bfset
+$o = Line "$($C.bfset) d_max_roll=75"; $h = Read-Settings (Join-Path $data 'presets\DMX.txt')
+Check 'bfset: one D number of a newer drone keeps the whole set with the type, under the newer names' ((Pid4 'roll') -eq '65 / 20 / 43 / 75' -and $h['d_max_roll'] -eq '75' -and $h['d_roll'] -eq '43' -and $h['p_pitch'] -eq '59' -and -not $h.Contains('d_min_roll') -and -not $h.Contains('d_min_pitch'))
+$was = Preset 'DMX'; $o = Line "$($C.bfset) d_min_roll=30 $popt DMX"
+Check 'bfset -p: refuses the D name the profile does not use' ($o.Contains((T 'f_bfdpair' 'DMX' 'd_max_roll' 'd_min_roll')) -and (Preset 'DMX') -eq $was)
+$o = Line "$($C.bfset) d_max_roll=70 $popt DMX"
+Check 'bfset -p: takes the one it does use' ((Preset 'DMX') -match 'set d_max_roll = 70')
+# records left by a 4.5 drone whose id starts the same are not this drone's
+Set-Content (Join-Path $data 'presets\DTW.txt') -Encoding utf8 -Value @('# rates only', 'set roll_srate = 25')
+$script:fc = New-FC 'baba44440000222233334444' 'DTW20'; foreach ($k in 'p_roll', 'p_pitch') { $script:fc.profile[$k] = '99' }
+$o = Line "$($C.bind) DTW"; $o = Line $C.pid_stiffer @('y'); $rec = Get-Content (Join-Path $data 'quads\pid0_baba4444.txt') -Raw
+$script:fc = New-Newer 'baba44440000999988887777' 'DTW21'; $n0 = $script:sent.Count
+$o = Line "$($C.bind) DTW"; $o = Line $C.fix_ctl
+Check 'the same short id on other firmware: the level is worked from this drone''s own PID, the other record is left alone' ((Pid4 'roll') -eq '72 / 22 / 66 / 77' -and (Get-Content (Join-Path $data 'quads\pid0_baba4444.txt') -Raw) -eq $rec)
+$o = Line $C.restore @('y')
+Check 'the same short id on other firmware: restore writes none of the other drone''s roll and pitch PID' ((Pid4 'roll') -eq '72 / 22 / 66 / 77' -and (Pid4 'pitch') -eq '66 / 22 / 66 / 72')
 
 # ---------------------------------------------------------------- bfset: any open Betaflight setting
 Set-Content (Join-Path $data 'presets\RAW.txt') -Encoding utf8 -Value @('# for bfset', 'set roll_srate = 25', 'set thr_mid = 60', 'set thr_expo = 30')
