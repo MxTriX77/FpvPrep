@@ -49,8 +49,9 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.14.1'
+$VERSION = '2.14.2'
 $script:cur = $null       # the drone bound in this window: id, name, craft
+$script:boundId = ''      # its whole chip id
 $script:motorLog = ''
 
 # A step line stays open while its work runs; the next thing printed closes it with a mark
@@ -221,6 +222,17 @@ function Talk([string[]]$commands, [switch]$Save, [switch]$AfterReboot) {
 
 function Lines([string]$text) { $text -split "`r?`n" | ForEach-Object { $_.Trim() } }
 
+# The name a drone's records are kept under: the first 8 characters of its chip id. They are not its
+# own, two real drones can share them; the one that comes second goes by its whole id. The first copy
+# of a drone (its "before" listing) holds the whole id and says whose the short one is.
+function Drone-Key([string]$full) {
+    if ($full.Length -le 8) { return $full }
+    $short = $full.Substring(0, 8)
+    $owners = @(Get-ChildItem $quads -Filter "*_${short}_before.txt" | ForEach-Object { ([regex]::Match((Get-Content $_.FullName -Raw), 'mcu_id (\w+)')).Groups[1].Value } | Where-Object { $_ })
+    if ($owners.Count -and $owners -notcontains $full) { return $full }
+    return $short
+}
+
 # Reads the drone in one session:
 #   status, dshot_telemetry_info   health facts (only with -Health)
 #   diff all                       what goes to disk, plus id, name, firmware
@@ -275,7 +287,8 @@ function Read-Drone([switch]$AfterReboot, [switch]$Health) {
         if ($rp -and $line -match '^set thr_expo = (\d+)') { $thr[$rp].expo = $Matches[1] }
     }
     $otherThr = @($thr.Keys | Where-Object { $_ -ne $actDiff } | ForEach-Object { "$($thr[$_].mid)/$($thr[$_].expo)" } | Sort-Object -Unique)
-    $id = ([regex]::Match($diff, 'mcu_id (\w{8})')).Groups[1].Value
+    $full = ([regex]::Match($diff, 'mcu_id (\w{8,})')).Groups[1].Value
+    $id = Drone-Key $full
     # the throttle curve each drone held when last read (after a write too): set liftoff converts
     # the pilot's stick number on the curve the drone actually flew with
     $held = Thr-Get $vals; if ($id -and $held) { $script:seenThr[$id] = $held }
@@ -291,7 +304,7 @@ function Read-Drone([switch]$AfterReboot, [switch]$Health) {
 
     return @{
         head  = $head; diff = $diff; vals = $vals; otherThr = $otherThr
-        id    = $id
+        id    = $id; full = $full
         craft = ([regex]::Match($diff, 'craft_name = (\S+)')).Groups[1].Value
         fw    = $fw
         # frame type; diff lists it only when it is not the firmware default, quad X
@@ -386,7 +399,10 @@ function Remember([string]$name, $add) {
 function Write-And-Verify([string]$name, [string]$id, $set, [string[]]$more) {
     $cmds = @($set.Keys | ForEach-Object { "set $_ = $($set[$_])" }) + @($more)
     Step (T 's_write')
-    $out = Talk $cmds -Save -AfterReboot
+    # the cable may have moved to another drone since the reading: bf.ps1 checks the id before it
+    # writes, and the reading back is taken only from the same drone
+    $script:requireId = $script:boundId
+    try { $out = Talk $cmds -Save -AfterReboot } finally { $script:requireId = $null }
     if ($out -match 'REJECTED') {
         Fail (T 'f_rejected')
         (Lines $out) | Where-Object { $_ -match '^(set|beeper|beacon) |^(Allowed|String length)' } | Select-Object -Unique | Select-Object -Last 5 | ForEach-Object { Item $_ }
@@ -394,6 +410,7 @@ function Write-And-Verify([string]$name, [string]$id, $set, [string[]]$more) {
     }
     Step (T 's_verify')
     $after = Read-Drone -AfterReboot
+    if ($after.id -and $after.id -ne $id) { Fail (T 'f_otherdrone' $after.id $id); return $false }
     Set-Content (Join-Path $quads "$(Get-Date -Format 'yyyy-MM-dd')_${name}_${id}_after.txt") $after.diff -Encoding utf8
     $missing = @($set.Keys | Where-Object { "$($after.vals[$_])" -ne "$($set[$_])" })
     if ($missing.Count) { Fail (T 'f_missing' $missing.Count); $missing | ForEach-Object { Item (T 'i_missing' $_ $set[$_] $after.vals[$_]) }; return $false }
@@ -803,6 +820,7 @@ function Do-Bind([string]$rest, [switch]$New, [switch]$Info) {
     Save-Orig $d
     Set-Content (Join-Path $quads 'last.txt') $name -Encoding utf8
     $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
+    $script:boundId = $d.full
 
     Kv (T 'kv_id') $id
     Kv (T 'kv_craft') $d.craft
@@ -1673,7 +1691,7 @@ function Pid-Base($d, [string]$type = '') {
         if ($typed.Count) { return (Pid-For $typed $d.vals) }
     }
     # a newer drone has a record of its own: one under the older names is from before a change of
-    # firmware, or from another drone whose id starts the same
+    # firmware
     $file = Join-Path $quads "pid0_$($d.id).txt"
     if ($null -ne $d.vals['d_max_roll']) { $file = Join-Path $quads "pid0_$($d.id)_dmax.txt" }
     if (-not (Test-Path $file)) {
@@ -1975,7 +1993,7 @@ function Do-Motors([int]$secs = 1, [switch]$Quiet) {
     Rule (T 'r_motors')
     if (-not (Need-Bind)) { return }
     if (-not (Acquire)) { return }
-    $script:requireId = $script:cur.id   # bf.ps1 checks the id before anything spins
+    $script:requireId = $script:boundId   # bf.ps1 checks the id before anything spins
     try { if ($Quiet) { $sev = Motor-Quiet $secs } else { $sev = Motor-Check $secs } } finally { $script:requireId = $null }
     Log "motors only: $($script:motorLog)"
     Verdict $sev (T 'r_motors') (T 'good_motors') $clock

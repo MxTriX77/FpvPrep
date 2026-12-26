@@ -7,7 +7,7 @@ param(
     [string[]]$Commands = @('status'),
     [string]$OutFile,
     [switch]$Save,
-    [string]$RequireId   # only run if the drone's id starts with this (the console's bound drone)
+    [string]$RequireId   # only run on the drone with this chip id (the one bound in the console)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,6 +19,15 @@ $forbidden = '^(defaults|aux|adjrange|rxrange|rxfail|map|resource|serial|feature
              '|^set\s+(failsafe|pinio|serialrx|rx_|rssi|max_aux|servo|channel_forwarding|gps_rescue|box_user)'
 $blocked = @($Commands | ForEach-Object { $_.Trim() } | Where-Object { $_ -match $forbidden })
 if ($blocked.Count) { throw "Refused, not a flight-feel setting: $($blocked -join ' | ')" }
+
+# Why the drone with chip id $got is not the one wanted; empty when it is. The whole id counts: two
+# real drones can share its first 8 characters, and then both are named in full.
+function Other-Drone([string]$got, [string]$want) {
+    if ($got.StartsWith($want)) { return '' }
+    $a = $got; $b = $want
+    if ($got.Length -ge 8 -and $want.Length -ge 8 -and $got.Substring(0, 8) -ne $want.Substring(0, 8)) { $a = $got.Substring(0, 8); $b = $want.Substring(0, 8) }
+    return "Different drone: $a (bound: $b)"
+}
 
 function Open-Port([string]$name) {
     $p = New-Object System.IO.Ports.SerialPort $name, 115200, 'None', 8, 'One'
@@ -137,12 +146,13 @@ try {
     }
     if ($banner -notmatch 'CLI') { throw "No CLI answer on $Port." }
 
-    # the drone must be the one bound in the console: its id is read before anything is sent
+    # the drone must be the one bound in the console: its id is read before anything is sent.
+    # Another one is let go with exit, or it would stay in command mode until it is powered off.
     if ($RequireId) {
-        $sp.WriteLine('diff all'); $idText = Read-Reply 1500
-        $m = [regex]::Match($idText, 'mcu_id (\w{8})')
-        if (-not $m.Success) { throw 'Could not read the drone id.' }
-        if ($m.Groups[1].Value -ne $RequireId) { throw "Different drone: $($m.Groups[1].Value) (bound: $RequireId)" }
+        $sp.WriteLine('mcu_id'); $m = [regex]::Match((Read-Reply), 'mcu_id (\w{8,})')
+        if (-not $m.Success) { $sp.WriteLine('diff all'); $m = [regex]::Match((Read-Reply 1500), 'mcu_id (\w{8,})') }
+        $no = 'Could not read the drone id.'; if ($m.Success) { $no = Other-Drone $m.Groups[1].Value $RequireId }
+        if ($no) { $sp.WriteLine('exit'); Start-Sleep -Milliseconds 500; throw $no }
     }
 
     $log = New-Object System.Text.StringBuilder

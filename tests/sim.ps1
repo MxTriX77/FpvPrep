@@ -21,11 +21,16 @@ Set-Content (Join-Path $data 'presets\SIM.txt') -Encoding utf8 -Value @(
 
 # ---------------------------------------------------------------- stand-ins for the USB side
 $script:sent = @(); $script:saves = 0; $script:answers = @()
+$script:swapTo = $null; $script:swapIn = 0   # the drone the cable moves to, after this many more sessions
+$bfAst = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'bf.ps1'), [ref]$null, [ref]$null)
+$rule = $bfAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Other-Drone' }, $true)
+if ($rule) { Invoke-Expression $rule.Extent.Text }
 function Wait-Port([int]$seconds = 15) { return $true }
 function Busy([int]$ms) { }
 function Run-BF([string[]]$commands, [bool]$save) {
-    # bf.ps1's own id check (-RequireId), done the same way: before anything is sent
-    if ($script:requireId -and $script:fc.id.Substring(0, 8) -ne $script:requireId) { throw "Different drone: $($script:fc.id.Substring(0, 8)) (bound: $script:requireId)" }
+    if ($script:swapTo) { if ($script:swapIn -le 0) { $script:fc = $script:swapTo; $script:swapTo = $null } else { $script:swapIn-- } }
+    # bf.ps1's own id check (-RequireId), with its own rule: before anything is sent
+    if ($script:requireId) { $no = Other-Drone $script:fc.id $script:requireId; if ($no) { throw $no } }
     $script:sent += $commands; if ($save) { $script:saves++ }; return (Sim-FC $commands $save) }
 function Read-Answer { $a = 'n'; if ($script:answers.Count) { $a = $script:answers[0]; $script:answers = @($script:answers | Select-Object -Skip 1) }; Write-Host $a; return $a }
 
@@ -491,7 +496,8 @@ function Busy([int]$ms) { }
 $o = Line $C.status
 Check 'a port in use is tried again a few times, then said so' ($script:tries -eq 6 -and $o.Contains((Local-Error 'COM5 is in use by another program.')))
 function Run-BF([string[]]$commands, [bool]$save) {
-    if ($script:requireId -and $script:fc.id.Substring(0, 8) -ne $script:requireId) { throw "Different drone: $($script:fc.id.Substring(0, 8)) (bound: $script:requireId)" }
+    if ($script:swapTo) { if ($script:swapIn -le 0) { $script:fc = $script:swapTo; $script:swapTo = $null } else { $script:swapIn-- } }
+    if ($script:requireId) { $no = Other-Drone $script:fc.id $script:requireId; if ($no) { throw $no } }
     $script:sent += $commands; if ($save) { $script:saves++ }; return (Sim-FC $commands $save) }
 # ---------------------------------------------------------------- the session: bind first, this drone only
 $script:cur = $null   # as in a window just opened
@@ -520,6 +526,54 @@ $o = Line $C.restore @('y')
 Check 'and so is restore' ($o.Contains((T 'f_otherdrone' 'efef6666' 'cdcd6666')) -and $script:saves -eq $before)
 $o = Line "$($C.bind) SES"; $o = Line $C.motors
 Check 'after binding the new drone everything works on it' ($o.Contains('1210') -and -not (Has $o 'f_otherdrone'))
+# ---------------------------------------------------------------- drones mixed up
+# the first 8 characters of a chip id are not its own: two real drones can share them
+Set-Content (Join-Path $data 'presets\TWN.txt') -Encoding utf8 -Value @('# rates only', '# stiffness: 1', 'set roll_srate = 25')
+$one = New-FC 'acdc11110000222233334444' 'TWN20'; $two = New-FC 'acdc11115555666677778888' 'TWN21'; $long = $two.id
+$two.profile.p_roll = '100'; $two.rates.roll_srate = '18'
+$script:fc = $one; $o = Line "$($C.bind) TWN"; $o = Line $C.fix_ctl
+$script:fc = $two; $before = $script:saves; $n0 = $script:sent.Count
+$o = (Line $C.yaw_more) + (Line $C.restore @('y'))
+Check 'a drone whose id starts the same is still another drone: nothing is written to it' ($o.Contains((T 'f_otherdrone' $long 'acdc1111')) -and $script:saves -eq $before)
+$n0 = $script:sent.Count; $o = Line $C.motors
+Check 'and its motors do not spin: both ids are shown whole' ($script:sent.Count -eq $n0 -and $o.Contains($long) -and $o.Contains('acdc11110000222233334444'))
+$o = Line "$($C.bind) TWN"
+Check 'bound, it is a new drone under its whole id, with a first copy of its own' ($o.Contains($long) -and (Has $o 'seen_no') -and @(Get-ChildItem (Join-Path $data 'quads') -Filter "*_${long}_before.txt").Count -eq 1 -and (Test-Path (Join-Path $data "quads\orig_$long.txt")))
+$o = Line $C.fix_ctl
+Check 'its PID level is worked from its own PID' ((Val 'p_roll') -eq '110' -and (Val 'roll_srate') -eq '25')
+$o = Line $C.restore @('y')
+Check 'restore gives it back its own values' ((Val 'p_roll') -eq '100' -and (Val 'roll_srate') -eq '18')
+$script:fc = $one; $o = Line "$($C.bind) TWN"; $was = Val 'p_roll'; $o2 = Line $C.restore @('y')
+Check 'the first of the two keeps its short id and its records' ($o -match 'acdc1111(?!\w)' -and (Has $o 'seen_yes') -and $was -eq '72' -and (Val 'p_roll') -eq '65' -and (Val 'roll_srate') -eq '15')
+# the cable moves to another drone in the middle of a command
+Set-Content (Join-Path $data 'presets\SWP.txt') -Encoding utf8 -Value @('# rates only', 'set roll_srate = 25', 'set yaw_srate = 15')
+$mine = New-FC 'adad11110000222233334444' 'SWP20'; $other = New-FC 'bdbd22220000222233334444' 'SWP21'
+$script:fc = $mine; $o = Line "$($C.bind) SWP"; $was = Preset 'SWP'; $before = $script:saves
+$script:swapTo = $other; $script:swapIn = 1; $o = Line $C.yaw_more
+Check 'moved between the reading and the writing: the other drone is not written, the profile stays' ($script:fc.id -eq $other.id -and $other.rates.yaw_srate -eq '15' -and $script:saves -eq $before -and (Preset 'SWP') -eq $was -and $o.Contains((T 'f_otherdrone' 'bdbd2222' 'adad1111')))
+$script:fc = $mine; $script:swapTo = $other; $script:swapIn = 2; $o = Line $C.yaw_more
+$copy = @(Get-ChildItem (Join-Path $data 'quads') -Filter '*_adad1111_after.txt' | ForEach-Object { Get-Content $_.FullName -Raw }) -join ''
+Check 'moved before the reading back: not taken for a confirmation, and not saved as this drone''s copy' ($mine.rates.yaw_srate -eq '19' -and (Preset 'SWP') -eq $was -and $o.Contains((T 'f_otherdrone' 'bdbd2222' 'adad1111')) -and -not (Has $o 'ok_remembered') -and -not $copy.Contains($other.id))
+# bf.ps1 itself, on a pretend port: what it sends, in order, and what it refuses
+$bfText = (Get-Content (Join-Path $repo 'bf.ps1') -Raw) -replace 'function Open-Port\(', "function Open-Port([string]`$n) { return `$global:fakePort }`nfunction Open-Real(" -replace '-Milliseconds \d{3,4}', '-Milliseconds 5' -replace 'idleMs = \d+', 'idleMs = 60' -replace 'Read-Reply 1500', 'Read-Reply 60'
+function Bf-Run([string]$drone, [string]$want, [bool]$knows) {
+    $global:fake = @{ out = ''; got = @(); drone = $drone; knows = $knows }
+    $global:fakePort = New-Object psobject -Property @{ IsOpen = $true }
+    $global:fakePort | Add-Member ScriptProperty BytesToRead { $global:fake.out.Length }
+    $global:fakePort | Add-Member ScriptMethod ReadExisting { $t = $global:fake.out; $global:fake.out = ''; $t }
+    $global:fakePort | Add-Member ScriptMethod DiscardInBuffer { $global:fake.out = '' }
+    $global:fakePort | Add-Member ScriptMethod Write { param($t) if ($t -eq '#') { $global:fake.out = "Entering CLI Mode, type 'exit' to return`r`n# " } }
+    $global:fakePort | Add-Member ScriptMethod WriteLine { param($t) $global:fake.got += $t
+        $a = ''; if ($t -eq 'mcu_id' -and -not $global:fake.knows) { $a = '###ERROR: UNKNOWN COMMAND###' } elseif ($t -in 'mcu_id', 'diff all') { $a = "mcu_id $($global:fake.drone)" }
+        $global:fake.out += "$t`r`n$a`r`n# " }
+    $global:fakePort | Add-Member ScriptMethod Close { }; $global:fakePort | Add-Member ScriptMethod Dispose { }
+    $err = ''; try { [void](& ([scriptblock]::Create($bfText)) -Port 'COM99' -Commands 'set yaw_srate = 19' -Save -RequireId $want) } catch { $err = "$($_.Exception.Message)" }
+    return "$($global:fake.got -join ', ') | $err"
+}
+Check 'bf.ps1 asks the drone for its id, then writes and saves' ((Bf-Run $one.id $one.id $true) -eq 'mcu_id, set yaw_srate = 19, save | ')
+Check 'bf.ps1 leaves another drone alone, even one whose id starts the same, and lets it go' ((Bf-Run $two.id $one.id $true) -eq "mcu_id, exit | Different drone: $($two.id) (bound: $($one.id))" -and (Bf-Run $other.id $one.id $true) -eq 'mcu_id, exit | Different drone: bdbd2222 (bound: acdc1111)')
+Check 'bf.ps1 finds the id in the config where the firmware has no mcu_id command' ((Bf-Run $one.id $one.id $false) -eq 'mcu_id, diff all, set yaw_srate = 19, save | ')
+Check 'bf.ps1 writes nothing when the id cannot be read' ((Bf-Run '' $one.id $true) -eq 'mcu_id, diff all, exit | Could not read the drone id.')
 # ---------------------------------------------------------------- set -p NAME: a saved profile changed offline
 $n0 = $script:sent.Count; $s0 = $script:saves
 $o = Line "$($C.ptune) dif $($C.roll_more)"
@@ -803,7 +857,7 @@ $script:fc = New-Newer 'baba44440000999988887777' 'DTW21'; $n0 = $script:sent.Co
 $o = Line "$($C.bind) DTW"; $o = Line $C.fix_ctl
 Check 'the same short id on other firmware: the level is worked from this drone''s own PID, the other record is left alone' ((Pid4 'roll') -eq '72 / 22 / 66 / 77' -and (Get-Content (Join-Path $data 'quads\pid0_baba4444.txt') -Raw) -eq $rec)
 $o = Line $C.restore @('y')
-Check 'the same short id on other firmware: restore writes none of the other drone''s roll and pitch PID' ((Pid4 'roll') -eq '72 / 22 / 66 / 77' -and (Pid4 'pitch') -eq '66 / 22 / 66 / 72')
+Check 'the same short id on other firmware: restore gives back this drone''s own PID' ((Pid4 'roll') -eq '65 / 20 / 60 / 70' -and (Pid4 'pitch') -eq '60 / 20 / 60 / 65')
 
 # ---------------------------------------------------------------- bfset: any open Betaflight setting
 Set-Content (Join-Path $data 'presets\RAW.txt') -Encoding utf8 -Value @('# for bfset', 'set roll_srate = 25', 'set thr_mid = 60', 'set thr_expo = 30')

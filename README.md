@@ -80,6 +80,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.13 | info and bind NAME -info: what is in the drone. status reads Betaflight 2025.12 and 2026.6, which print it another way: before, a healthy drone on them came out as no gyro, no battery and a red verdict |
 | 2.14 | clear (or cls) empties the screen |
 | 2.14.1 | PID on Betaflight 2025.12 and 2026.6: pid stiffer / softer, pid -m, set rates, bfset, status -diff and restore handle the upper D number, d_max. Before, softer / stiffer left it where it was, and status -diff and restore skipped roll and pitch PID. PID saved from a 4.5 drone is written to a newer one under its own names, and the other way round |
+| 2.14.2 | Drones told apart by the whole chip id. The first 8 characters can be shared by two drones; the second one then had no first copy of its own, and restore, status -diff and pid stiffer / softer used the first one's values. Every write now checks the id just before writing and again when reading back, so a cable moved to another drone in the middle changes nothing on it |
 
 ## What the health check reads
 
