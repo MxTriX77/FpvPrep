@@ -110,6 +110,7 @@ function Sim-FC([string[]]$commands, [bool]$save) {
                     $o += ''
                 }
                 $o += '# restore original rateprofile selection'; $o += 'rateprofile 0'; $o += ''
+                $o += '# save configuration'; $o += 'save'
             }
             '^dump$' {
                 $o += '# master'; foreach ($k in $fc.master.Keys) { $o += "set $k = $($fc.master[$k])" }; $o += ''
@@ -140,6 +141,7 @@ function Sim-FC([string[]]$commands, [bool]$save) {
             default { $o += '###ERROR: UNKNOWN COMMAND###'; $rejected += $c }
         }
     }
+    $o += '# '   # the prompt after the last answer
     if ($save) {   # only a saved session keeps its changes, as on the real board
         foreach ($s in $staged) { foreach ($sec in 'master', 'profile', 'rates') { if ($fc[$sec].Contains($s[0])) { $fc[$sec][$s[0]] = $s[1] } } }
         if ($beepOff) { $fc.beeps = $false }

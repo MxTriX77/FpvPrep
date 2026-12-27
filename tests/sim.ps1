@@ -779,7 +779,7 @@ $was = Preset 'FLW'; On-Cable 'f1a10003' 100 70; $o = Line "$($C.bind) FLW"; $o 
 Check 'the same number typed for the next drone changes nothing, though the last one now holds another curve' ((Preset 'FLW') -eq $was -and -not (Has $o 'q_flown'))
 On-Cable 'f1a10004' 100 70; $o = Line "$($C.bind) FLW && $($C.liftoff) 60 && $($C.set_thr)"
 Check 'bind, set liftoff and set throttle on one line do the same' ((Preset 'FLW') -eq $was -and (Curve) -eq $c6 -and $script:fc.id -eq 'f1a100040000222233334444')
-foreach ($i in 'f1a10001', 'f1a10002', 'f1a10003', 'f1a10004') { Age $i 4 }
+$h = 4; foreach ($i in 'f1a10004', 'f1a10003', 'f1a10002', 'f1a10001') { Age $i $h; $h += 0.1 }   # a few minutes apart, the last one set up is the newest
 On-Cable 'f1a10005' 100 70; $o = Line "$($C.bind) FLW"; $o = Line "$($C.liftoff) $([int]$l6)"
 Check 'the next flight, on the new curve, gives the same power and the curve stays' ((Preset 'FLW') -match '# liftoff: (59|60|61)\s' -and (Preset 'FLW') -match "set thr_mid = $($f6['thr_mid'])\s" -and (Has $o 'n_liftstays') -and -not (Has $o 'q_flown'))
 # two curves in use at once, and no saved power to tell them apart
@@ -1124,6 +1124,51 @@ $script:fc = New-Newer '0d0d33330000222233334444' 'OWN20'; $o = Line "$($C.bind)
 Thr-Band 'OWN'; $o = Line "$($C.thr_softer) $OD"; $t1 = Curve3; $x1 = Thr-Text (Thr-For $c1 $true); $o = Line "$($C.thr_softer) $OD"; $t2 = Curve3
 $p0, $p1, $p2 = @($t0, $t1, $t2 | ForEach-Object { $n = [int[]]($_ -split ' / '); $tb = Thr-Table $n[0] $n[2] $n[1]; (Thr-Power $tb (Thr-Stick $tb 500)) | Out-Null; $mx = 0; for ($q = Thr-Stick $tb 500; $q -lt (Thr-Stick $tb 850) - 10; $q += 2) { $mx = [Math]::Max($mx, (Thr-Power $tb ($q + 10)) - (Thr-Power $tb $q)) }; $mx })
 Check 'newer firmware: throttle softer -drone steps on from what the drone holds, softer each time' ($t1 -eq $x1 -and $t2 -ne $t1 -and $p1 -lt $p0 -and $p2 -lt $p1 -and (Preset 'OWN') -ceq $own)
+
+# ---------------------------------------------------------------- an answer that comes back in part
+# $halves: how the next answers are cut, one per visit; the last one marked ! goes on for ever
+$script:halves = @(); ${function:Whole-BF} = ${function:Run-BF}; function Busy([int]$ms) { $script:waits += $ms }
+function Run-BF([string[]]$commands, [bool]$save) {
+    $o = Whole-BF $commands $save; $how = ''
+    if (-not $save -and $script:halves.Count) { $how = $script:halves[0]; if ($how -notlike '*!') { $script:halves = @($script:halves | Select-Object -Skip 1) } }
+    switch ($how.TrimEnd('!')) {
+        'nodump' { return $o.Substring(0, $o.IndexOf("`n# dump")) + "`n# " }   # as on 2026-10-15: the first half whole, its prompt, then nothing
+        'first'  { return $o.Substring(0, [int]($o.IndexOf("`n# dump") / 2)) }
+        'mid'    { return $o.Substring(0, $o.IndexOf("`nset p_pitch", $o.IndexOf("`n# dump"))) }
+        'prompt' { return $o.TrimEnd(' ', '#') }
+        'blank'  { return '' }
+    }
+    return $o }
+Set-Content (Join-Path $data 'presets\HLF.txt') -Encoding utf8 -Value @('# rates, a PID level and both OSD choices', '# stiffness: 1', '# sticks: on', '# horizon: on', 'set roll_srate = 25', 'set yaw_srate = 15', 'set deadband = 4')
+$hlf = Preset 'HLF'
+function New-Half-Drone([string]$id = 'a1f00000', [string[]]$cuts = @()) { $script:halves = @(); $script:cur = $null; $script:fc = New-FC "${id}0222233334444" 'HLF20'; Set-Content (Join-Path $data 'presets\HLF.txt') $hlf -Encoding utf8 -NoNewline; $o = Line "$($C.bind) HLF"; $script:halves = $cuts; $script:runs = 0; $script:waits = @() }
+New-Half-Drone; $o = Line $C.fix_ctl; $whole = Fc-Text
+Check 'a whole answer is read once: set rates is three visits, as before' ($script:runs -eq 3 -and -not (Has $o 'w_part') -and (Val 'osd_stick_overlay_left_pos') -eq '14567' -and (Val 'p_roll') -ne '65')
+$miss = @(); foreach ($how in 'nodump', 'first', 'mid', 'prompt', 'blank') {
+    New-Half-Drone 'a1f00000' @($how); $o = Line $C.fix_ctl
+    if (-not ($script:runs -eq 4 -and (Fc-Text) -eq $whole -and (Has $o 'w_part') -and (Has $o 's_again') -and $o.Contains((T 'ok_confirmed' '').Trim().Split(' ')[-1]))) { $miss += $how }
+}
+Check "an answer cut anywhere is read again, and set rates then writes everything it should ($($miss -join ', '))" (-not $miss.Count)
+New-Half-Drone 'a1f00000' @('nodump'); $o = Line $C.fix_ctl
+Check 'the second reading waits for the restart like any other visit' (($script:waits -join ' ') -eq '2000 3000 2000 3000 2000 3000')
+$script:halves = @('nodump', 'mid'); $script:cur = $null; $script:fc = New-FC 'a1f111110222233334444' 'HLF20'; $script:runs = 0; $o = Line "$($C.bind) HLF"
+$rec = Get-Content (Join-Path $data 'quads\orig_a1f11111.txt')
+Check 'bind on the drone of 2026-10-15: read until whole, and its record of how it arrived is full' ($script:runs -eq 3 -and $script:cur.id -eq 'a1f11111' -and $rec -contains 'set roll_srate = 15' -and $rec -contains 'set p_roll = 65')
+$script:halves = @('nodump!'); $script:cur = $null; $script:fc = New-FC 'a1f222220222233334444' 'HLF20'; $script:runs = 0; $o = Line "$($C.bind) HLF"
+Check 'three part answers in a row: bind stops, says why, binds nothing and records nothing' ($script:runs -eq 3 -and $null -eq $script:cur -and $o.Contains((Local-Error 'The drone answered only in part.')) -and -not @(Get-ChildItem (Join-Path $data 'quads') -Filter '*a1f22222*').Count)
+$miss = @(); foreach ($l in $C.fix_ctl, $C.set_thr, $C.yaw_more, $C.thr_softer, $C.pid_stiffer, $C.sticks_off, $C.hor_off, $C.restore, "$($C.set_name) Owl", "$($C.bfset) deadband=9", "$($C.yaw_more) && $($C.roll_more)", $C.status, $C.diff, $C.info) {
+    New-Half-Drone 'a1f00000' @('nodump!'); $t0 = Fc-Text; $before = $script:saves; $o = Line $l @('y')
+    if ($script:saves -ne $before -or $script:runs -ne 3 -or (Fc-Text) -ne $t0 -or (Preset 'HLF') -cne $hlf -or -not $o.Contains((Local-Error 'The drone answered only in part.'))) { $miss += $l }
+}
+Check "and no command goes on with half a reading: nothing written, no profile changed ($($miss -join ', '))" (-not $miss.Count)
+New-Half-Drone 'a1f00000' @('', 'nodump'); $o = Line $C.yaw_more
+Check 'a reading back that comes in part is read again and the change is confirmed' ($script:runs -eq 4 -and (Has $o 'w_part') -and (Val 'yaw_srate') -eq '19' -and (Preset 'HLF') -match 'set yaw_srate = 19')
+New-Half-Drone 'a1f00000' @('', 'nodump!'); $o = Line $C.yaw_more
+Check 'one that never comes whole is not confirmed: said so, and the profile stays' ($script:runs -eq 5 -and (Has $o 'b_problems') -and (Preset 'HLF') -cne ($hlf -replace 'yaw_srate = 15', 'yaw_srate = 19') -and (Preset 'HLF') -ceq $hlf)
+New-Half-Drone 'a1f00000' @('nodump'); $before = $script:saves; $o = Line "$($C.fix_ctl) && $($C.yaw_more)"
+Check 'a && line reads again too, and is still one save' ($script:runs -eq 4 -and $script:saves -eq $before + 1 -and (Val 'yaw_srate') -eq '19' -and (Val 'osd_stick_overlay_left_pos') -eq '14567')
+Check 'the end is known on a real board''s line ends, and the word save elsewhere is not it' ((Whole-Answer "diff all`r`n# save configuration`r`nsave`r`n# dump`r`nrateprofile 0`r`n`r`n# rateprofile 0`r`nset thr_mid = 50`r`n`r`n# ") -and -not (Whole-Answer "diff all`r`n# save configuration`r`n# dump`r`nrateprofile 0`r`nset thr_mid = 50`r`n`r`n# "))
+$script:halves = @(); ${function:Run-BF} = ${function:Whole-BF}; function Busy([int]$ms) { }
 
 # ---------------------------------------------------------------- the safety limit
 # everything the console ever sent must pass bf.ps1's own guard

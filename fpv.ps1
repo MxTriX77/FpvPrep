@@ -49,7 +49,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.17'
+$VERSION = '2.17.1'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:boundId = ''      # its whole chip id
 # several commands on one line: $batch while a && group runs; $bad: the command just run failed or was
@@ -262,6 +262,13 @@ function Batch-View {
     return $d
 }
 
+# Whether the drone answered to the end. "diff all" closes with the line save, and after the last
+# setting of "dump" comes the bare prompt (the same in Betaflight 4.0 to 2026.6, by its source).
+function Whole-Answer([string]$raw) {
+    $marks = '^save$', '^#?\s*dump$', '^rateprofile \d+$', '^set \w+ = ', '^#$'; $n = 0
+    foreach ($l in ($raw -split "`r?`n")) { if ($n -lt $marks.Count -and $l.Trim() -match $marks[$n]) { $n++ } }
+    return ($n -eq $marks.Count)
+}
 # Reads the drone in one session:
 #   status, dshot_telemetry_info   health facts (only with -Health)
 #   diff all                       what goes to disk, plus id, name, firmware
@@ -272,6 +279,15 @@ function Read-Drone([switch]$AfterReboot, [switch]$Health) {
     if ($script:batch -and $script:batch.real -and -not $script:batch.flush) { return (Batch-View) }
     $cmds = @('diff all', 'dump'); if ($Health) { $cmds = @('status', 'dshot_telemetry_info') + $cmds }
     $raw = Talk $cmds -AfterReboot:$AfterReboot
+    # Half an answer is read again, twice at most: on 2026-10-15 a drone answered "diff all" and nothing
+    # to "dump", and its arrival record was saved empty. Then the command stops; only the reading back
+    # after a write goes on, and whatever is missing there is reported as not confirmed.
+    for ($visit = 1; -not (Whole-Answer $raw); $visit++) {
+        Log "reading $visit answered only in part"
+        if ($visit -eq 3) { if ($AfterReboot) { break }; throw 'The drone answered only in part.' }
+        Warn (T 'w_part'); Step (T 's_again')
+        $raw = Talk $cmds -AfterReboot
+    }
     $all = @($raw -split "`r?`n")
     $iDiff = -1; $iDump = -1
     for ($i = 0; $i -lt $all.Count; $i++) {

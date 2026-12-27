@@ -53,6 +53,8 @@
     # ---- shared steps and failures
     s_find = 'acquiring drone on USB'
     f_nousb = 'no drone on USB. Re-seat the cable and try again.'
+    w_part = 'the drone answered only in part'
+    s_again = 'reading it again'
     f_noread = 'could not read the drone. Re-plug it and retry; if the Betaflight program is open, close it.'
     f_unknowncmd = 'unknown command. type  help'
     # several commands on one line
@@ -82,6 +84,7 @@
         @('is busy', 'the port is busy. Close the Betaflight program or press Disconnect in it.'),
         @('Several ports', 'this PC has several serial ports and I cannot pick one: {0}'),
         @('Refused', 'refused: that is not a flight-feel setting. {0}'),
+        @('answered only in part', 'the drone answered only in part, three times in a row. Re-plug it and run the command again.'),
         @('No CLI answer', 'the drone does not answer. Re-plug it and retry; if the Betaflight program is open, close it.')
     )
 

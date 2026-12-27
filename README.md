@@ -109,6 +109,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.15.1 | set liftoff reads the number on the curve of the drone that was flown, not of the one on the cable, and the same number typed again changes nothing. A fitted curve may lift off up to 50 on the stick, which heavy types need to be smooth |
 | 2.16 | set sound and radio removed. A profile that already has the beeps saved as off or on keeps it, and set rates still writes it |
 | 2.17 | -drone: a change for this drone only, the profile stays |
+| 2.17.1 | A drone that answers only in part is read again, up to three times in all; if it never answers whole, the command stops and writes nothing. Before, half an answer was taken as a whole one: set rates could leave out the PID level, sticks and horizon without a word, and restore could find nothing to put back |
 
 ## What the health check reads
 
