@@ -712,8 +712,8 @@ $script:fc = New-FC 'cccc77770000222233334444' 'LOW20'
 $script:fc.rates.thr_mid = '12'; $script:fc.rates.thr_expo = '82'
 $o = Line "$($C.bind) LOW"; $n0 = $script:sent.Count
 $o = Line "$($C.liftoff) 45"
-Check 'with a bound drone the curve it holds is used and the old number is shown' ((Preset 'LOW') -match '# liftoff: 22' -and -not ((Preset 'LOW') -match '# liftoff: 17') -and $o.Contains("$(T 'v_power' 17) -> $(T 'v_power' 22)") -and $script:sent.Count -eq $n0)
-Check 'a curve of the type''s own that puts lift-off in 30-45 is kept' ((Preset 'LOW') -match 'set thr_expo = 82' -and -not $o.Contains((T 'n_setthr')) -and $o.Contains((T 'kv_liftat')))
+Check 'a type with no other drone on record: the curve of the bound one is used and the old number is shown' ((Preset 'LOW') -match '# liftoff: 22' -and -not ((Preset 'LOW') -match '# liftoff: 17') -and $o.Contains("$(T 'v_power' 17) -> $(T 'v_power' 22)") -and $script:sent.Count -eq $n0)
+Check 'a curve of the type''s own that puts lift-off in 30-50 is kept, and it says so' ((Preset 'LOW') -match 'set thr_expo = 82' -and (Has $o 'n_liftstays') -and -not $o.Contains((T 'n_setthr')) -and $o.Contains((T 'kv_liftat')))
 Thr-Band 'LOW'
 Check 'the band follows the lift-off: 1.7 x, at most 70 % of the way to full' ($thrLift -eq 220 -and $thrCruise -eq 374)
 Thr-Band 'NOSUCH'
@@ -735,30 +735,72 @@ Check 'status -p shows the lift-off power' ($o.Contains((T 'kv_liftoff')) -and $
 Set-Content (Join-Path $data 'presets\NOC.txt') -Encoding utf8 -Value @('# no throttle curve', 'set roll_srate = 25')
 $o = Line "$($C.liftoff) 30 $popt NOC"; $np = [int][Math]::Round((Thr-Power (Thr-Table 43 40) 30) / 10)
 Thr-Band 'NOC'; $f0 = Thr-Fit $np
-Check 'a type still on the standard start curve gets a fitted curve after its first lift-off, even in 30-45' ((Preset 'NOC') -match "# liftoff: $np" -and (Preset 'NOC') -match "set thr_mid = $($f0[0])" -and (Preset 'NOC') -match "set thr_expo = $($f0[1])" -and $o.Contains("43 / 40 -> $($f0[0]) / $($f0[1])"))
+Check 'a type still on the standard start curve gets a fitted curve after its first lift-off, even in 30-50' ((Preset 'NOC') -match "# liftoff: $np" -and (Preset 'NOC') -match "set thr_mid = $($f0[0])" -and (Preset 'NOC') -match "set thr_expo = $($f0[1])" -and $o.Contains("43 / 40 -> $($f0[0]) / $($f0[1])"))
 Set-Content (Join-Path $data 'presets\NOC.txt') -Encoding utf8 -Value @('# no throttle curve', 'set roll_srate = 25')
 $script:fc = New-FC 'dddd77770000222233334444' 'NOC20'
 $script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '100'
 $o = Line "$($C.bind) NOC"; $n0 = $script:sent.Count; $o = Line "$($C.liftoff) 30"
 Thr-Band 'NOC'; $fit = Thr-Fit 66; $ft = Thr-Table $fit[0] $fit[1]
 Check 'with a bound drone the curve it flew with is read, not the profile''s' ((Preset 'NOC') -match '# liftoff: 66' -and $script:sent.Count -eq $n0)
-Check 'lift-off outside 30-45 on the type''s curve gives the type a fitted curve' ((Preset 'NOC') -match "set thr_mid = $($fit[0])" -and (Preset 'NOC') -match "set thr_expo = $($fit[1])" -and $o.Contains("43 / 40 -> $($fit[0]) / $($fit[1])") -and $o.Contains((T 'n_setthr')))
-Check 'the fitted curve lifts off at 35-41, and at 25-50 with 10 % more or less cargo' ((Thr-Stick $ft 660) -ge 35 -and (Thr-Stick $ft 660) -le 41 -and (Thr-Stick $ft 594) -ge 25 -and (Thr-Stick $ft 726) -le 50)
+Check 'lift-off outside 30-50 on the type''s curve gives the type a fitted curve' ((Preset 'NOC') -match "set thr_mid = $($fit[0])" -and (Preset 'NOC') -match "set thr_expo = $($fit[1])" -and $o.Contains("43 / 40 -> $($fit[0]) / $($fit[1])") -and $o.Contains((T 'n_setthr')))
+Check 'the fitted curve of a heavy type lifts off at 45-50, and at 25-55 with 10 % more or less cargo' ((Thr-Stick $ft 660) -ge 45 -and (Thr-Stick $ft 660) -le 50 -and (Thr-Stick $ft 594) -ge 25 -and (Thr-Stick $ft 726) -le 55)
 # the case that happened: a type's curve made for a light reading, flown on a drone still on its builder's curve
 Set-Content (Join-Path $data 'presets\HVY.txt') -Encoding utf8 -Value @('# wrong lift-off', '# liftoff: 26', 'set roll_srate = 25', 'set thr_mid = 18', 'set thr_expo = 77')
 $script:fc = New-FC 'eeee77770000222233334444' 'HVY20'
 $script:fc.rates.thr_mid = '100'; $script:fc.rates.thr_expo = '25'
 $o = Line "$($C.bind) HVY"; $o = Line "$($C.liftoff) 42"
 $h = Read-Settings (Join-Path $data 'presets\HVY.txt'); $ht = Thr-Table ([int]$h['thr_mid']) ([int]$h['thr_expo'])
-Check 'flown at 42 on the builder''s 100 / 25 is 52 % power, and the type''s 18 / 77 (lift-off 75) is replaced' ((Preset 'HVY') -match '# liftoff: 52' -and $o.Contains('75 ->') -and (Thr-Stick $ht 520) -ge 35 -and (Thr-Stick $ht 520) -le 41)
+Check 'flown at 42 on the builder''s 100 / 25 is 52 % power, and the type''s 18 / 77 (lift-off 75) is replaced' ((Preset 'HVY') -match '# liftoff: 52' -and $o.Contains('75 ->') -and (Thr-Stick $ht 520) -ge 35 -and (Thr-Stick $ht 520) -le 50)
 foreach ($p in 20, 24, 40, 62, 68) { Thr-Band ''; $script:thrLift = 10 * $p; $script:thrCruise = [int][Math]::Round([Math]::Min(17 * $p, 10 * $p + 0.7 * (1000 - 10 * $p))); $f = Thr-Fit $p
-    Check "a curve fits a lift-off of $p % power" ($null -ne $f -and $f[3] -ge 350 -and $f[3] -le 410) }
+    Check "a curve fits a lift-off of $p % power" ($null -ne $f -and $f[3] -ge 350 -and $f[3] -le 500 -and ($p -gt 24 -or $f[3] -le 410) -and ($p -lt 62 -or $f[3] -ge 450)) }
 # a type with no file at all: the lift-off number creates it, and it still counts as on the start curve
 $script:fc = New-FC 'ffff77770000222233334444' 'NEWT20'
 $script:fc.rates.thr_mid = '43'; $script:fc.rates.thr_expo = '40'
 $o = Line "$($C.bind) NEWT"; $o = Line "$($C.liftoff) 35"
 $nq = [int][Math]::Round((Thr-Power (Thr-Table 43 40) 35) / 10); Thr-Band 'NEWT'; $f1 = Thr-Fit $nq
 Check 'a type with no profile yet gets the fitted curve too' ((Preset 'NEWT') -match "# liftoff: $nq" -and (Preset 'NEWT') -match "set thr_mid = $($f1[0])" -and (Preset 'NEWT') -match "set thr_expo = $($f1[1])" -and $o.Contains((T 'n_setthr')))
+
+# the number belongs to the drone that was flown. That one is gone, and the one on the cable holds the builder's curve
+function Age([string]$id, [double]$hours) { $then = (Get-Date).AddHours(-$hours); foreach ($f in @(Get-ChildItem (Join-Path $data 'quads') -Filter "*_${id}_*.txt")) { $f.LastWriteTime = $then } }
+function On-Cable([string]$id, $mid, $expo) { $script:fc = New-FC "${id}0000222233334444" 'BIRD'; $script:fc.rates.thr_mid = "$mid"; $script:fc.rates.thr_expo = "$expo" }
+$flw = Join-Path $data 'presets\FLW.txt'
+Set-Content $flw -Encoding utf8 -Value @('# a wrong lift-off, and a curve made for it', '# liftoff: 40', 'set roll_srate = 25', 'set thr_mid = 58', 'set thr_expo = 25')
+On-Cable 'f1a10001' 100 70; $o = Line "$($C.bind) FLW"; $o = Line $C.set_thr; Age 'f1a10001' 5
+On-Cable 'f1a10002' 100 70; $o = Line "$($C.bind) FLW"; $n0 = $script:sent.Count
+$o = Line "$($C.liftoff) 60"; $f6 = Read-Settings $flw; $c6 = "$($f6['thr_mid'])/$($f6['thr_expo'])"; $l6 = Thr-Stick (Thr-Table ([int]$f6['thr_mid']) ([int]$f6['thr_expo'])) 600
+Check 'lift-off is read on the curve of the drone flown before, not of the fresh one on the cable' ((Preset 'FLW') -match '# liftoff: 60' -and (Preset 'FLW') -match '# liftoff at: 60 on 58/25' -and $o.Contains((T 'kv_flown')) -and $o.Contains('58 / 25') -and -not (Has $o 'q_flown') -and $script:sent.Count -eq $n0)
+Check 'a heavy type then gets a curve that lifts off at 45-50' ($c6 -ne '58/25' -and $l6 -ge 45 -and $l6 -le 50)
+$o = Line $C.set_thr
+Check 'and set throttle puts it on the drone' ((Curve) -eq $c6)
+$was = Preset 'FLW'; On-Cable 'f1a10003' 100 70; $o = Line "$($C.bind) FLW"; $o = Line "$($C.liftoff) 60"
+Check 'the same number typed for the next drone changes nothing, though the last one now holds another curve' ((Preset 'FLW') -eq $was -and -not (Has $o 'q_flown'))
+On-Cable 'f1a10004' 100 70; $o = Line "$($C.bind) FLW && $($C.liftoff) 60 && $($C.set_thr)"
+Check 'bind, set liftoff and set throttle on one line do the same' ((Preset 'FLW') -eq $was -and (Curve) -eq $c6 -and $script:fc.id -eq 'f1a100040000222233334444')
+foreach ($i in 'f1a10001', 'f1a10002', 'f1a10003', 'f1a10004') { Age $i 4 }
+On-Cable 'f1a10005' 100 70; $o = Line "$($C.bind) FLW"; $o = Line "$($C.liftoff) $([int]$l6)"
+Check 'the next flight, on the new curve, gives the same power and the curve stays' ((Preset 'FLW') -match '# liftoff: (59|60|61)\s' -and (Preset 'FLW') -match "set thr_mid = $($f6['thr_mid'])\s" -and (Has $o 'n_liftstays') -and -not (Has $o 'q_flown'))
+# two curves in use at once, and no saved power to tell them apart
+$two = Join-Path $data 'presets\DUO.txt'; $t2 = @('# two curves in use', 'set roll_srate = 25', 'set thr_mid = 51', 'set thr_expo = 22')
+Set-Content $two $t2 -Encoding utf8
+On-Cable 'f2a10001' 100 25; $o = Line "$($C.bind) DUO"; $o = Line $C.fix_ctl; Age 'f2a10001' 30
+On-Cable 'f2a10002' 100 25; $o = Line "$($C.bind) DUO"; $o = Line $C.set_thr; Age 'f2a10002' 5
+On-Cable 'f2a10003' 100 70; $o = Line "$($C.bind) DUO"; $o = Line "$($C.liftoff) 28" @('2')
+Check 'two curves in use: it asks which drone was flown, and the one just bound is not offered' ($o.Contains((T 'q_flown' 2)) -and $o.Contains('51 / 22') -and $o.Contains('100 / 25') -and -not $o.Contains('100 / 70') -and (Preset 'DUO') -match '# liftoff: 37' -and (Preset 'DUO') -match '# liftoff at: 28 on 100/25')
+Set-Content $two $t2 -Encoding utf8; $o = Line "$($C.liftoff) 38" @('')
+Check 'Enter takes the drone set up last' ((Preset 'DUO') -match '# liftoff at: 38 on 51/22')
+# a test drone that came back: it is the one set up last, so its own curve is read
+On-Cable 'f2a10004' 90 30; $o = Line "$($C.bind) DUO"; $o = Line $C.fix_ctl; Age 'f2a10004' 1
+Set-Content $two $t2 -Encoding utf8; $o = Line "$($C.bind) DUO"; $o = Line "$($C.liftoff) 45" @('')
+Check 'a test drone bound again after its flight is read on its own curve' ((Preset 'DUO') -match '# liftoff at: 45 on 90/30' -and $o.Contains((T 'v_thisdrone')))
+# a light type whose curve lifts off high: softer goes on to the smoothest, it does not stop up there
+Thr-Band 'NOSUCH'; $script:thrLift = 220; $script:thrCruise = 374; $m1 = Thr-Next 12 82 1 9; $p1 = Punch $m1[0] $m1[1]; $l1 = LiftAt $m1[0] $m1[1]
+$script:thrLift = 600; $script:thrCruise = 880; $m2 = Thr-Next 81 48 1 1; $l2 = LiftAt $m2[0] $m2[1]; Thr-Band 'NOSUCH'
+Check 'softer reaches the smoothest curve of a light type, and leaves a heavy one lifting off at 45-50' ($p1 -le 75 -and $l1 -ge 30 -and $l1 -le 45 -and $l2 -ge 44 -and $l2 -le 50)
+# profiles saved before the number was kept
+Set-Content (Join-Path $data 'presets\OLD.txt') -Encoding utf8 -Value @('# saved by 2.15', '# liftoff: 25', 'set roll_srate = 25', 'set thr_mid = 14', 'set thr_expo = 52')
+On-Cable 'f3a10001' 50 0; $o = Line "$($C.bind) OLD"; $o = Line $C.set_thr; Age 'f3a10001' 5
+On-Cable 'f3a10002' 50 0; $o = Line "$($C.bind) OLD"; $o = Line "$($C.liftoff) 25"
+Check 'an older profile: the old number typed again is still the same power' ((Preset 'OLD') -match '# liftoff: 25\s' -and (Preset 'OLD') -match 'set thr_mid = 14\s' -and (Preset 'OLD') -match '# liftoff at: 25 on 50/0')
 
 # ---------------------------------------------------------------- set rates and set throttle are separate
 Set-Content (Join-Path $data 'presets\SPL.txt') -Encoding utf8 -Value @('# rates and a curve', 'set roll_srate = 25', 'set thr_mid = 100', 'set thr_expo = 70')

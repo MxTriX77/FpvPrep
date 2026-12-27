@@ -7,7 +7,7 @@
 #   set rates / set throttle    write the type's saved stick settings / its throttle curve (else the standard one)
 #   set sound on|off            the beeper
 #   set name X                  change the name the drone shows on its OSD
-#   set liftoff N [-p NAME]     the OSD throttle at lift-off; refits the type's curve outside 30-45
+#   set liftoff N [-p NAME]     the OSD throttle at lift-off; refits the type's curve outside 30-50
 #   set sticks on|off           show or hide the stick pictures on the OSD
 #   yaw more, pitch roll less   adjust the bound drone; the change is remembered for the type
 # All text and command words come from lang\<Lang>.ps1; this file holds only the logic.
@@ -49,7 +49,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.15'
+$VERSION = '2.15.1'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:boundId = ''      # its whole chip id
 # several commands on one line: $batch while a && group runs; $bad: the command just run failed or was
@@ -319,8 +319,8 @@ function Read-Drone([switch]$AfterReboot, [switch]$Health) {
     $otherThr = @($thr.Keys | Where-Object { $_ -ne $actDiff } | ForEach-Object { "$($thr[$_].mid)/$($thr[$_].expo)" } | Sort-Object -Unique)
     $full = ([regex]::Match($diff, 'mcu_id (\w{8,})')).Groups[1].Value
     $id = Drone-Key $full
-    # the throttle curve each drone held when last read (after a write too): set liftoff converts
-    # the pilot's stick number on the curve the drone actually flew with
+    # the throttle curve each drone held when last read (after a write too): for set liftoff, when
+    # the type has no other drone on record
     $held = Thr-Get $vals; if ($id -and $held) { $script:seenThr[$id] = $held }
 
     $fw = ([regex]::Match($diff, 'Betaflight / \S+ \(\S+\) (\S+)')).Groups[1].Value
@@ -1306,7 +1306,7 @@ function Do-Edit([string[]]$only = @()) {
 # most power any 10 % of stick adds between lift-off and cruise. Softer picks, among all curves
 # the firmware takes (thr_mid and thr_expo both free), one with about 1 % less punch per step;
 # stiffer one with about 1 % more. Only curves that put lift-off between 30 and 45 % of the stick
-# (the pilot's own range) and leave no nearly dead part in regular flight are chosen. Among equals
+# (the pilot's own range; up to 50 for a curve that is there already) and leave no nearly dead part in regular flight are chosen. Among equals
 # the one with lift-off nearest to where it is now. Full stick is always full power (the firmware
 # table ends at 1000), so what regular flight gains, the last part of the stick pays: the pilot
 # accepted that. The starting point is the profile's curve when it names one, else the standard
@@ -1417,7 +1417,7 @@ function Thr-Shape($tbl) {
     return @($max, $min)
 }
 # Every curve the commands may choose, for the current band: @(mid, expo, punch, lift-off stick x 10).
-# Lift-off 20 to 45 % of stick: softer keeps to 30 and up, stiffer may go below 30 so that it can
+# Lift-off 20 to 50 % of stick: softer keeps to 30 and up, stiffer may go below 30 so that it can
 # take a builder's low lift-off curve back. 101 x 101 curves, worked out once per band and kept.
 $thrLadders = @{}
 function Thr-Ladder {
@@ -1433,7 +1433,7 @@ function Thr-Ladder {
                 $tbl[$i] = 10 * $m + [Math]::Truncate($tmp * (100 - $e + [Math]::Truncate($e * ($tmp * $tmp) / ($y * $y))) / 10)
             }
             $lift = Thr-Stick $tbl $thrLift
-            if ($lift -lt 20 -or $lift -gt 45) { continue }
+            if ($lift -lt 20 -or $lift -gt 50) { continue }
             $sh = Thr-Shape $tbl
             if ($sh[1] -lt 30 -or 5 * $sh[1] -lt 2 * $sh[0]) { continue }
             $list.Add(@($m, $e, $sh[0], [int][Math]::Round(10 * $lift)))
@@ -1490,11 +1490,13 @@ function Thr-Next([int]$mid, [int]$expo, [int]$dir, [int]$times) {
         # outside the range is counted from the range's nearer end.
         $goal = $p0 - 10 * $dir
         $floor = 300; if ($dir -lt 0) { $floor = 200 }
-        $aim = [Math]::Min(450, [Math]::Max($floor, $lift0 + 25 * $dir))
-        $from = [Math]::Min(450, [Math]::Max($floor, $lift0))
+        # up to 45 on its own; a curve already at 45-50 (set liftoff puts heavy types there) may stay there
+        $top = [Math]::Max(450, [Math]::Min(500, $lift0))
+        $aim = [Math]::Min($top, [Math]::Max($floor, $lift0 + 25 * $dir))
+        $from = [Math]::Min($top, [Math]::Max($floor, $lift0))
         $pick = $null; $score = $null
         foreach ($c in $ladder) {
-            if ($dir * ($p0 - $c[2]) -lt 5 -or $c[3] -lt $floor -or [Math]::Abs($c[3] - $from) -gt 50) { continue }
+            if ($dir * ($p0 - $c[2]) -lt 5 -or $c[3] -lt $floor -or $c[3] -gt $top -or [Math]::Abs($c[3] - $from) -gt 50) { continue }
             if ($dir -lt 0 -and ($c[3] -gt $lift0 + 10 -or $c[2] -gt $p0 + 20)) { continue }   # stiffer: at most two steps of punch at once
             $s = @(([Math]::Abs($c[2] - $goal) + [Math]::Abs($c[3] - $aim) / 10), ([Math]::Abs($c[0] - $mid) + [Math]::Abs($c[1] - $expo)), 0)
             $better = $null -eq $score
@@ -1551,63 +1553,145 @@ function Do-Throttle([int]$dir, [int]$times) {
 }
 
 # The curve for a known lift-off power P (%): of the curves softer / stiffer may choose, the one
-# with the least punch from lift-off to cruise that lifts off at 35-41 on the stick, and still
-# lifts off between 25 and 50 when the cargo changes the lift-off power by 10 % either way
-# (2.5-3.7 kg all-up is about +-19 % thrust, so about +-10 % power). The cargo rule is what keeps
-# it from being too smooth: a flatter hover would move lift-off out of the pilot's range with a
-# different load. @(mid, expo, punch, lift-off x 10), or nothing.
+# with the least punch from lift-off to cruise that lifts off at 35-50 on the stick, and still
+# lifts off between 25 and 55 when the cargo changes the lift-off power by 10 % either way
+# (2.5-3.7 kg all-up is about +-19 % thrust, so about +-10 % power). Of the curves about as smooth
+# (half a step of punch, and no more power per stick at lift-off itself) it takes the one with
+# lift-off nearest to 47: the pilot wants a heavy drone to lift off at 45-50 (2026-12-27). Light
+# types stay at 35-40, where they are smoothest. @(mid, expo, punch, lift-off x 10), or nothing.
 function Thr-Fit([int]$p) {
-    $best = $null; $bs = $null
-    foreach ($c in (Thr-Ladder)) {
-        if ($c[3] -lt 350 -or $c[3] -gt 410) { continue }
+    $ladder = Thr-Ladder; $ok = @(); $least = $null; $hover = $null
+    foreach ($c in @($ladder | Where-Object { $_[3] -ge 350 } | Sort-Object { $_[2] })) {
+        if ($null -ne $least -and $c[2] -gt $least + 5) { break }
         $t = Thr-Table $c[0] $c[1]
-        if ((Thr-Stick $t (9 * $p)) -lt 25 -or (Thr-Stick $t ([Math]::Min(1000, 11 * $p))) -gt 50) { continue }
-        $s = @($c[2], [Math]::Abs($c[3] - 380))
+        if ((Thr-Stick $t (9 * $p)) -lt 25 -or (Thr-Stick $t ([Math]::Min(1000, 11 * $p))) -gt 55) { continue }
+        $l = Thr-Stick $t (10 * $p); $h = (Thr-Power $t ($l + 5)) - (Thr-Power $t ($l - 5))
+        if ($null -eq $least) { $least = $c[2] }
+        if ($c[2] -eq $least -and ($null -eq $hover -or $h -lt $hover)) { $hover = $h }
+        $ok += , @($c, $h)
+    }
+    $best = $null; $bs = $null
+    foreach ($x in $ok) {
+        if ($x[1] -gt $hover + 0.001) { continue }
+        $c = $x[0]; $s = @([Math]::Abs($c[3] - 470), $c[2])
         if ($null -eq $bs -or $s[0] -lt $bs[0] -or ($s[0] -eq $bs[0] -and $s[1] -lt $bs[1])) { $best = $c; $bs = $s }
     }
     return $best
 }
+# The curve in a saved copy of a drone. Copies are diff listings: a value left out is the firmware's
+# default (50 / 0, and 50 for thr_hover). Nothing for a firmware whose curve is not known.
+function Thr-Copy([string]$file) {
+    $lines = @(Get-Content $file -Encoding UTF8); $v = Config-Values $lines
+    $fw = ([regex]::Match(($lines -join "`n"), 'Betaflight / \S+ \(\S+\) (\S+)')).Groups[1].Value
+    $def = @{ thr_mid = '50'; thr_expo = '0' }
+    if ($fw -match '^(2025\.12|2026\.6)\.') { $def['thr_hover'] = '50' } elseif ($fw -match '^20\d\d\.') { return }
+    foreach ($k in $def.Keys) { if ($null -eq $v[$k]) { $v[$k] = $def[$k] } }
+    return (Thr-Get $v)
+}
+# The saved copies of a type's drones, newest first: @{ id; at; after; file }
+function Type-Copies([string]$name) {
+    $rx = '^\d{4}-\d\d-\d\d_' + [regex]::Escape($name) + '_([0-9a-f]{8,})_(before|after)\.txt$'
+    return @(Get-ChildItem $quads -File -Filter '*.txt' | Sort-Object LastWriteTime -Descending | ForEach-Object { if ($_.Name -match $rx) { @{ id = $Matches[1]; after = ($Matches[2] -eq 'after'); at = $_.LastWriteTime; file = $_.FullName } } })
+}
+# The curves the drone the pilot flew may have had, likeliest first: what each drone of the type held
+# when it was last in this tool, within 3 days of the latest. Those only bound and never set up come
+# after the others, those set up in the last 20 minutes last (a batch is prepared in a row, then
+# flown), and one only just bound for the first time does not count at all. One entry per curve.
+function Thr-Flown([string]$name) {
+    $now = Get-Date; $ids = @{}; $list = @()
+    # a drone's newest copy made after writing; the one from its first bind only if it was never written
+    foreach ($c in @(Type-Copies $name | Sort-Object { [int](-not $_.after) }, { -$_.at.Ticks })) {
+        if ($ids[$c.id]) { continue }; $ids[$c.id] = $true
+        $c.fresh = ($now - $c.at).TotalMinutes -lt 20
+        if ($c.fresh -and -not $c.after) { continue }
+        $list += $c
+    }
+    $list = @($list | Sort-Object { [int]$_.fresh }, { [int](-not $_.after) }, { -$_.at.Ticks })
+    $out = @(); $texts = @{}
+    foreach ($c in $list) {
+        if ($c.at -lt $list[0].at.AddDays(-3)) { continue }
+        $c.curve = Thr-Copy $c.file
+        if (-not $c.curve -or $texts["$($c.curve)"]) { continue }
+        $texts["$($c.curve)"] = $true; $out += $c
+    }
+    return $out
+}
+# Lift-off power, in %, from the pilot's stick number: @{ p; curve; at (when that drone was set up) }.
+# The drone that was flown is gone, and the one on the cable has another curve, so the number is read
+# on what the type's drones held. (Until 2.15 it was read on the drone on the cable: 28 meant 52 %
+# on one and 40 % on the next, and the type got a curve for a drone half as heavy.)
+#   the same number as last time   the same flight, typed again for the next drone: nothing is read
+#   the likeliest drone's curve    if that agrees with the saved power within the cargo's 10 %, or if
+#                                  no other curve was in use
+#   else                           the pilot is asked which drone it was
+function Lift-Power([string]$name, [string]$id, [int]$at, $else) {
+    $read = { param($c) [Math]::Max(1, [int][Math]::Round((Thr-Power (Thr-Table @c) $at) / 10)) }
+    $old = [int]"0$(Mark-Saved $name 'liftoff')"
+    $m = [regex]::Match(((Get-Content (Join-Path $presets "$name.txt") -Encoding UTF8 -ErrorAction SilentlyContinue) -join "`n"), '(?m)^# liftoff at: (\d+) on ([\d/]+)')
+    if ($old -and $m.Success) {
+        if ([int]$m.Groups[1].Value -eq $at) { return @{ p = $old; curve = @($m.Groups[2].Value -split '/' | ForEach-Object { [int]$_ }) } }
+    }
+    $flown = @(Thr-Flown $name)
+    foreach ($c in $flown) { $c.p = & $read $c.curve }
+    if ($flown.Count -and $old -and [Math]::Abs($flown[0].p - $old) -le [Math]::Max(2, $old / 10)) { return $flown[0] }
+    if ($old -and -not $m.Success) {
+        # saved before 2.15.1, without the number: if any drone of the type gives that power for it, it is the same one
+        foreach ($f in (Type-Copies $name)) { $c = Thr-Copy $f.file; if ($c -and [Math]::Abs((& $read $c) - $old) -le 1) { return @{ p = $old; curve = $c } } }
+    }
+    if (-not $flown.Count) { if ($else) { return @{ p = (& $read $else); curve = $else } }; return }
+    $pick = $flown[0]
+    if (@($flown | Where-Object { [Math]::Abs($_.p - $pick.p) -gt 2 }).Count) {
+        $n = 0
+        foreach ($c in $flown) { $n++; $who = $c.id; if ($c.id -eq $id) { $who = T 'v_thisdrone' }; Kv "$n   $who" (T 'v_flown' (Thr-Text $c.curve) $c.at.ToString('dd.MM HH:mm')) }
+        Write-Host "$IND[?] $(T 'q_flown' $n) " -ForegroundColor Yellow -NoNewline
+        $a = "$(Read-Answer)".Trim(); if ($a -match '^\d$' -and [int]$a -ge 1 -and [int]$a -le $n) { $pick = $flown[[int]$a - 1] }
+    }
+    return $pick
+}
 # set liftoff N [-p NAME]: after a flight the pilot gives the OSD throttle number at lift-off. That
-# number is stick position; the tool turns it into motor power on the curve the drone flew with
-# (the bound drone's as last read; offline, the type's) and keeps the power in the profile as
-# "# liftoff: P". Power is what the drone and its cargo need, so it stays true when the curve
-# changes; throttle softer / stiffer then measure around it (Thr-Band). If the type's curve puts
-# that lift-off outside 30-45 on the stick, the type gets the fitted curve (Thr-Fit) in its
-# profile; set throttle then puts it on each drone. Writes nothing to a drone.
+# number is stick position; Lift-Power turns it into motor power on the curve the drone flew with,
+# and the power is kept in the profile as "# liftoff: P", the number and its curve beside it. Power is
+# what the drone and its cargo need, so it stays true when the curve changes; throttle softer /
+# stiffer then measure around it (Thr-Band). If the type's curve puts that lift-off outside 30-50 on
+# the stick, the type gets the fitted curve (Thr-Fit) in its profile; set throttle then puts it on
+# each drone. Writes nothing to a drone.
 function Do-Liftoff([string]$rest, [string]$name) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     if (-not $name -and ($pm = [regex]::Match($rest, '(?i)(^|\s)-' + (Opt 'p') + '\s+("([^"]+)"|(\S+))')).Success) { $name = "$($pm.Groups[3].Value)$($pm.Groups[4].Value)"; $rest = $rest.Remove($pm.Index, $pm.Length) }
     if ($rest.Trim() -notmatch '^(\d{1,3})\s*%?$' -or [int]$Matches[1] -lt 1 -or [int]$Matches[1] -gt 100) { Usage (T 'n_liftwhat'); return }
     $at = [int]$Matches[1]
-    $who = ''
-    if (-not $name) { if (-not (Need-Bind)) { return }; $name = $script:cur.name; $who = " $($script:cur.id)" }
+    $who = ''; $id = ''
+    if (-not $name) { if (-not (Need-Bind)) { return }; $name = $script:cur.name; $id = $script:cur.id; $who = " $id" }
     $NAME = $name.ToUpper()
     Rule (T 'r_liftoff' $at)
-    if ($who -and (Thr-Refused $script:cur.id)) { return }
+    if ($who -and (Thr-Refused $id)) { return }
     $file = Join-Path $presets "$name.txt"
     if (-not (Test-Path $file) -and -not $who) { Fail (T 'f_nopreset' $NAME); return }
     $tc = Thr-Of $name ''
-    $flown = $tc; if ($who -and $script:seenThr[$script:cur.id]) { $flown = $script:seenThr[$script:cur.id] }
-    if (-not $flown) { Fail (T 'f_pnothr'); return }
-    $p = [int][Math]::Round((Thr-Power (Thr-Table @flown) $at) / 10)
-    if ($p -lt 1) { $p = 1 }
+    # with no other drone of the type on record: the curve of the one on the cable, offline the type's
+    $else = $tc; if ($who -and $script:seenThr[$id]) { $else = $script:seenThr[$id] }
     Kv (T 'kv_drone') "$NAME$who"
-    Kv (T 'kv_thr') (Thr-Text $flown)
+    $r = Lift-Power $name $id $at $else
+    if (-not $r) { Fail (T 'f_pnothr'); return }
+    $p = $r.p
+    $on = Thr-Text $r.curve; if ($r.at) { $on = T 'v_flown' $on $r.at.ToString('dd.MM HH:mm') }
+    Kv (T 'kv_flown') $on
     $old = Mark-Saved $name 'liftoff'
-    $was = ''; if ($old) { $was = "$(T 'v_power' $old) -> " }
+    $was = ''; if ($old -and [int]$old -ne $p) { $was = "$(T 'v_power' $old) -> " }
     Kv (T 'kv_liftoff') "$at % $(T 'v_stick') = $was$(T 'v_power' $p)"
     Set-Mark-Saved $name 'liftoff' $p
+    Set-Mark-Saved $name 'liftoff at' "$at on $($r.curve -join '/')"
     # where the type's curve puts that lift-off. A type still on the standard start curve (made only
-    # to be safe for the first flight), or one whose curve puts it outside the pilot's 30-45, gets a
+    # to be safe for the first flight), or one whose curve puts it outside the pilot's 30-50, gets a
     # fitted curve; a curve of its own in range is the pilot's tuning and stays.
     if ($tc) {
         # shown in the numbers of the drone on the cable (offline: those of the profile)
         Thr-Band $name
-        $newer = $tc.Count -gt 2; if ($who) { $newer = Thr-Newer $script:cur.id }
+        $newer = $tc.Count -gt 2; if ($who) { $newer = Thr-Newer $id }
         $own = Thr-For $tc $newer
         $lift = [int][Math]::Round((Thr-Stick (Thr-Table @own) (10 * $p)))
         $onStart = "$tc" -eq "$(Thr-Get (Read-Settings $stdFile))"
-        if ($onStart -or $lift -lt 30 -or $lift -gt 45) {
+        if ($onStart -or $lift -lt 30 -or $lift -gt 50) {
             $fit = Thr-Fit $p
             if ($fit) {
                 $fit = @($fit[0], $fit[1]); $to = Thr-For $fit $newer
@@ -1616,7 +1700,7 @@ function Do-Liftoff([string]$rest, [string]$name) {
                 Kv (T 'kv_liftat') "$lift -> $([int][Math]::Round((Thr-Stick (Thr-Table @to) (10 * $p)))) % $(T 'v_stick')"
                 Note (T 'n_setthr')
             } else { Warn (T 'w_nofit' $lift) }
-        } else { Kv (T 'kv_liftat') "$lift % $(T 'v_stick')" }
+        } else { Kv (T 'kv_liftat') "$lift % $(T 'v_stick')"; Note (T 'n_liftstays') }
     }
     Ok (T 'ok_remembered' $NAME)
     Write-Host ''

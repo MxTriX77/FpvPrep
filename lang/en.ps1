@@ -266,6 +266,8 @@
     kv_liftoff = 'lift-off'; v_power = '{0} % power'; v_stick = 'stick'
     b_liftoff = '{0}  //  LIFT-OFF {1} % POWER  //  {2}'
     kv_liftat = 'lift-off on the type''s curve'; n_setthr = 'set throttle puts it on each drone'
+    n_liftstays = 'within 30-50 already: the curve stays'
+    kv_flown = 'flown with'; v_flown = '{0}, set up {1}'; v_thisdrone = 'this drone'; q_flown = 'which one did you fly? [1-{0}, Enter = 1]'
     w_nofit = 'lift-off at {0} on the stick, and no curve fits it: the type''s curve is kept'
 
     # ---- pid stiffer / pid softer
@@ -339,7 +341,7 @@
         @('set horizon [ on / off ]', 'horizon line on the OSD'),
         @('set name NAME', 'change the name shown on the OSD'),
         @('bfset [ WORD / SETTING=VALUE ] [ -p NAME ]', 'any Betaflight setting for flight, OSD or names: look it up by a word, or write it'),
-        @('set liftoff N [ -p NAME ]', 'after a flight, the OSD throttle at lift-off; outside 30-45 the type gets a curve fitted to it'),
+        @('set liftoff N [ -p NAME ]', 'after a flight, the OSD throttle at lift-off; outside 30-50 the type gets a curve fitted to it'),
         @(),
         @('yaw / pitch / roll  [ more / less / -m ] [ -p NAME ]', 'rates; -m: type them by hand'),
         @('throttle [ softer / stiffer / -m ] [ -p NAME ]', 'throttle curve; -m: type it by hand'),

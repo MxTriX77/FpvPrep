@@ -29,7 +29,7 @@
 #
 # Throttle (mid 100, expo 25) is a START curve, written only by "set throttle", never by
 # "set rates", and only to a type whose profile names no curve of its own. No single curve
-# can give every type a lift-off at 30-45 on the stick and a calm hover: the types flown so
+# can give every type a lift-off at 30-50 on the stick and a calm hover: the types flown so
 # far lift off between about 24 % and 62 % of motor power, and squeezing that spread into
 # 20 points of stick makes the curve as punchy as a builder's. So this curve only has to be
 # safe for a first flight on any of them: across lift-off powers of 20-68 % it lifts off
@@ -37,10 +37,10 @@
 # Heavy types (the dangerous side: lifting off near the top of the stick) are favoured over
 # light ones. It is the curve the builders of one heavy type already fly. After that flight,
 # "set liftoff N" turns the pilot's lift-off number into power and, if this curve puts it
-# outside 30-45, gives the type a curve fitted to it (lift-off 35-41, least punch up to
-# cruise, still 25-50 with 10 % more or less cargo). An earlier version wrote its own fixed
+# outside 30-50, gives the type a curve fitted to it (lift-off 35-50, least punch up to
+# cruise, still 25-55 with 10 % more or less cargo). An earlier version wrote its own fixed
 # curve (mid 45, expo 40) over every builder's and moved a 62 % quad's lift-off to 70 on the
-# stick; this one is at 53 for that quad, and the fit brings it to about 40.
+# stick; this one is at 53 for that quad, and the fit brings it to about 47.
 #
 # Feedforward fades out over the inner 40 % of stick and ignores slow stick movement, so
 # small corrections do not kick the motors.
