@@ -124,6 +124,7 @@ The banner shows the version. The last number goes up with each step (a fix, a n
 | 2.17 | -drone: a change for this drone only, the profile stays |
 | 2.17.1 | A drone that answers only in part is read again, up to three times in all; if it never answers whole, the command stops and writes nothing. Before, half an answer was taken as a whole one: set rates could leave out the PID level, sticks and horizon without a word, and restore could find nothing to put back |
 | 2.17.2 | undo: takes back the last change, on the drone and in the profile |
+| 2.18 | The full code clean-up and refactor. Same commands, same screens, same files, and the drone gets exactly the same; the code behind them is simpler |
 
 ## What the health check reads
 

@@ -42,14 +42,14 @@ if (-not $fancy) { [Console]::OutputEncoding = [Text.Encoding]::UTF8 }
 
 # ---------------------------------------------------------------- screen
 # Glyphs are built from code points so this file stays plain ASCII.
-$LIT = [string][char]0x2593; $SHD = [string][char]0x2591; $BLK = [string][char]0x2588
+$LIT = [string][char]0x2593; $SHD = [string][char]0x2591
 $TEE = [string][char]0x251C + [string][char]0x2500
 $IND = ' ' * 5       # sub-lines sit under the step text
 $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the last number for each step (a fix, a new or
 # changed command), the middle one for a bigger round of work, the first when the way of working
 # changes (2.0: bind became a session). History in the README.
-$VERSION = '2.17.2'
+$VERSION = '2.18'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:boundId = ''      # its whole chip id
 # several commands on one line: $batch while a && group runs; $bad: the command just run failed or was
@@ -299,40 +299,8 @@ function Read-Drone([switch]$AfterReboot, [switch]$Health) {
     $diff = $raw; $dump = @()
     if ($iDump -gt $iDiff) { $diff = ($all[$iDiff..($iDump - 1)] -join "`n"); $dump = $all[$iDump..($all.Count - 1)] }
 
-    $master = @{}; $prof = @{}; $rate = @{}; $sec = 'm'; $n = '0'; $actP = $null; $actR = $null; $restore = ''
-    foreach ($l in $dump) {
-        $l = $l.Trim()
-        if ($l -match '^# restore original (rate)?profile') { $restore = 'p'; if ($Matches[1]) { $restore = 'r' }; continue }
-        if ($l -match '^profile (\d+)$') { if ($restore -eq 'p') { $actP = $Matches[1]; $restore = '' } else { $sec = 'p'; $n = $Matches[1]; if (-not $prof[$n]) { $prof[$n] = @{} } }; continue }
-        if ($l -match '^rateprofile (\d+)$') { if ($restore -eq 'r') { $actR = $Matches[1]; $restore = '' } else { $sec = 'r'; $n = $Matches[1]; if (-not $rate[$n]) { $rate[$n] = @{} } }; continue }
-        if ($l -match '^set (\w+) = (.*)$') {
-            if ($sec -eq 'm') { $master[$Matches[1]] = $Matches[2].Trim() }
-            elseif ($sec -eq 'p') { $prof[$n][$Matches[1]] = $Matches[2].Trim() }
-            else { $rate[$n][$Matches[1]] = $Matches[2].Trim() }
-        }
-    }
-    if ($null -eq $actP) { $actP = @($prof.Keys | Sort-Object)[0] }
-    if ($null -eq $actR) { $actR = @($rate.Keys | Sort-Object)[0] }
-    $vals = @{}
-    foreach ($k in $master.Keys) { $vals[$k] = $master[$k] }
-    if ($actP -and $prof[$actP]) { foreach ($k in $prof[$actP].Keys) { $vals[$k] = $prof[$actP][$k] } }
-    if ($actR -and $rate[$actR]) { foreach ($k in $rate[$actR].Keys) { $vals[$k] = $rate[$actR][$k] } }
+    $vals = Config-Values $dump
 
-    # The throttle curve of every OTHER rate profile, from the diff (a value it does not list is the
-    # firmware default: mid 50, expo 0). Used to recover a curve an old version of this tool overwrote
-    # in the active profile.
-    $thr = @{}; $rp = $null; $actDiff = '0'; $restoring = $false
-    foreach ($line in ($diff -split "`r?`n")) {
-        $line = $line.Trim()
-        if ($line -match '^# restore original rateprofile') { $restoring = $true; continue }
-        if ($line -match '^rateprofile (\d+)$') {
-            if ($restoring) { $actDiff = $Matches[1]; $restoring = $false; $rp = $null } else { $rp = $Matches[1]; $thr[$rp] = @{ mid = '50'; expo = '0' } }
-            continue
-        }
-        if ($rp -and $line -match '^set thr_mid = (\d+)') { $thr[$rp].mid = $Matches[1] }
-        if ($rp -and $line -match '^set thr_expo = (\d+)') { $thr[$rp].expo = $Matches[1] }
-    }
-    $otherThr = @($thr.Keys | Where-Object { $_ -ne $actDiff } | ForEach-Object { "$($thr[$_].mid)/$($thr[$_].expo)" } | Sort-Object -Unique)
     $full = ([regex]::Match($diff, 'mcu_id (\w{8,})')).Groups[1].Value
     $id = Drone-Key $full
     # the throttle curve each drone held when last read (after a write too): for set liftoff, when
@@ -349,7 +317,7 @@ function Read-Drone([switch]$AfterReboot, [switch]$Health) {
     }
 
     $d = @{
-        head  = $head; diff = $diff; vals = $vals; otherThr = $otherThr
+        head  = $head; diff = $diff; vals = $vals
         id    = $id; full = $full
         craft = ([regex]::Match($diff, 'craft_name = (\S+)')).Groups[1].Value
         fw    = $fw
@@ -495,6 +463,13 @@ function Write-And-Verify([string]$name, [string]$id, $set, [string[]]$more) {
         if ($wantOff -ne $isOff) { Warn (T 'w_snd_unconf') } elseif ($isOff) { Ok (T 'ok_snd') } else { Ok (T 'ok_snd_on') }
     }
     return $true
+}
+# The same for a command: when the drone did not confirm, the log and a yellow bar say so
+function Write-Or-Stop([string]$name, [string]$id, $set, [string]$what) {
+    if (Write-And-Verify $name $id $set @()) { return $true }
+    Log "$what NOT CONFIRMED"
+    Write-Host ''; Bar (T 'b_problems') 'Yellow'
+    return $false
 }
 
 # ---------------------------------------------------------------- what the chip says
@@ -862,6 +837,22 @@ function Acquire {
     if (-not (Wait-Port 15)) { $h = Usb-Hint; if ($h) { Fail (Local-Error $h) } else { Fail (T 'f_nousb') }; return $false }
     return $true
 }
+# What every command on the bound drone starts with: a bind in this window, a drone on USB, its
+# reading, and that it is the bound one. The reading, or nothing when the command must stop.
+function Open-Drone([string]$step, [switch]$Health) {
+    if (-not (Need-Bind)) { return }
+    if (-not (Acquire)) { return }
+    Step (T $step)
+    $d = Read-Drone -Health:$Health
+    if (-not $d.id) { Fail (T 'f_noread'); return }
+    if (-not (Name-For $d.id)) { return }
+    Kv (T 'kv_drone') "$($script:cur.name) $($d.id)"
+    return $d
+}
+# The bound drone as last read
+function Keep-Session($d, [string]$name) {
+    $script:cur = @{ id = $d.id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
+}
 
 # ---------------------------------------------------------------- bind
 # Find the drone on USB and show what it is. Nothing more: the check is "status", and nothing
@@ -895,7 +886,7 @@ function Do-Bind([string]$rest, [switch]$New, [switch]$Info) {
     }
     Save-Orig $d
     Set-Content (Join-Path $quads 'last.txt') $name -Encoding utf8
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
+    Keep-Session $d $name
     $script:boundId = $d.full
     if ($script:batch) { $script:batch.bound = $true }
 
@@ -924,21 +915,13 @@ function Do-Fix([string]$rest) {
     $what = @(); if ($ctl) { $what += (T 'w_ctl') }; if ($thr) { $what += (T 'w_thr') }
 
     Rule (T 'r_fix' ($what -join ' + '))
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readdrone')
-    $d = Read-Drone
-    $id = $d.id
-    if (-not $id) { Fail (T 'f_noread'); return }
-    $name = Name-For $id
-    if (-not $name) { return }
-    $NAME = $name.ToUpper()
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
-    Kv (T 'kv_drone') "$NAME $id"
+    $d = Open-Drone 's_readdrone'; if (-not $d) { return }
+    $id = $d.id; $name = $script:cur.name
+    Keep-Session $d $name
 
     $todo = [ordered]@{}
     $w = Wanted $name $id
-    if (($ctl -or $thr) -and -not $w.hasPreset) { Fail (T 'f_nopreset' $NAME); return }
+    if (($ctl -or $thr) -and -not $w.hasPreset) { Fail (T 'f_nopreset' $name); return }
     if ($thr -and (Thr-Refused $id)) { if (-not $ctl) { return }; $thr = $false }
     if ($thr) {
         # the throttle curve only: the profile's (or a per-drone file's), else the standard start
@@ -957,7 +940,7 @@ function Do-Fix([string]$rest) {
             $held = Thr-Get $d.vals; if ($held) { Kv (T 'kv_thr') "$(Thr-Text $held) -> $(Thr-Text $tc)" }
         }
         else {
-            Note (T 'n_nothrsaved' $NAME)
+            Note (T 'n_nothrsaved' $name)
             if (-not $ctl) { return }
             $thr = $false
         }
@@ -974,7 +957,7 @@ function Do-Fix([string]$rest) {
             foreach ($k in $pw.Keys) { $todo[$k] = $pw[$k] }
             Kv (T 'kv_level') (Signed $level) 'Yellow'
         }
-        $stk = Sticks-Saved $name
+        $stk = Mark-Saved $name 'sticks'
         if ($stk) { $sp = Sticks-Plan $d ($stk -eq 'on'); if ($sp) { foreach ($k in $sp.Keys) { $todo[$k] = $sp[$k] } } }
         $hor = Mark-Saved $name 'horizon'
         if ($hor) { $hp = Horizon-Plan $d ($hor -eq 'on'); if ($hp) { foreach ($k in $hp.Keys) { $todo[$k] = $hp[$k] } } }
@@ -993,7 +976,7 @@ function Do-Fix([string]$rest) {
     $ok = Write-And-Verify $name $id $todo $sound
     Log "$name $id fix $($done -join '+') ok=$ok"
     Write-Host ''
-    if ($ok) { Bar (T 'b_fixed' "$NAME $id" ($done -join ', ') (Took $clock)) 'Green' }
+    if ($ok) { Bar (T 'b_fixed' "$name $id" ($done -join ', ') (Took $clock)) 'Green' }
     else { Bar (T 'b_problems') 'Yellow' }
 }
 
@@ -1015,10 +998,7 @@ function Do-Name([string]$new) {
     $pos = $d.vals['osd_craft_name_pos']
     if ($null -ne $pos -and (([int]$pos) -band 0x3800) -eq 0) { Warn (T 'w_name_hidden') }
     $type = Name-For $id; if (-not $type) { return }
-    if (-not (Write-And-Verify $type $id ([ordered]@{ craft_name = $new }) @())) {
-        Log "$id name NOT CONFIRMED"
-        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-    }
+    if (-not (Write-Or-Stop $type $id ([ordered]@{ craft_name = $new }) "$id name")) { return }
     if ($script:cur -and $script:cur.id -eq $id) { $script:cur.craft = $new }
     Log "$id name '$($d.craft)' -> '$new'"
     Write-Host ''
@@ -1055,41 +1035,13 @@ function Mark-Saved([string]$name, [string]$key) {
     if (Test-Path $file) { $m = (Get-Content $file -Encoding UTF8 | Select-String -Pattern "^# ${key}:\s*(\w+)" | Select-Object -First 1); if ($m) { return $m.Matches[0].Groups[1].Value } }
     return ''
 }
-function Set-Mark-Saved([string]$name, [string]$key, [string]$val) {
+function Set-Mark-Saved([string]$name, [string]$key, [string]$val, [string]$logged = "$key $val") {
     $file = Join-Path $presets "$name.txt"
     if (-not (Test-Path $file)) { Save-Preset $name ([ordered]@{}) }
     $cur = @(Get-Content $file -Encoding UTF8 | Where-Object { $_ -notmatch "^# ${key}:" })
     $head = @($cur | Where-Object { $_ -match '^#' }); $rest = @($cur | Where-Object { $_ -notmatch '^#' })
     Set-Content $file ($head + "# ${key}: $val" + $rest) -Encoding utf8
-    Log "$name $key $val"
-}
-# The sticks choice ("# sticks: on") is one of them: set controls gives it to every drone of the type.
-function Sticks-Saved([string]$name) { return (Mark-Saved $name 'sticks') }
-function Set-Sticks-Saved([string]$name, [bool]$on) { $val = 'off'; if ($on) { $val = 'on' }; Set-Mark-Saved $name 'sticks' $val }
-function Do-Sticks([string]$rest) {
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    $on = $rest -match $script:STR['rx_on']; $off = $rest -match $script:STR['rx_off']
-    if (-not ($on -or $off)) { Usage (T 'n_stickswhat'); return }
-    $word = (T 'w_on'); if ($off) { $word = (T 'w_off') }
-    Rule (T 'r_sticks' $word)
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readdrone')
-    $d = Read-Drone
-    $id = $d.id
-    if (-not $id) { Fail (T 'f_noread'); return }
-    $plan = Sticks-Plan $d $on
-    if ($null -eq $plan) { Fail (T 'f_nosticks'); return }
-    Kv (T 'kv_sticks') $word.ToLower()
-    $type = Name-For $id
-    if (-not $type) { return }
-    if (-not (Write-And-Verify $type $id $plan @())) {
-        Log "$id sticks NOT CONFIRMED"
-        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-    }
-    if ($script:droneOnly) { Own-Only "$type $id sticks on=$([bool]$on)" } else { Set-Sticks-Saved $type ([bool]$on); Ok (T 'ok_remembered' $type.ToUpper()) }
-    Write-Host ''
-    Bar (T 'b_sticks' $id $word (Took $clock)) 'Green'
+    Log "$name $logged"
 }
 # set horizon on / off: the artificial horizon line on the OSD. Only its visibility changes; it
 # stays where the drone has it (the screen centre unless the builder moved it). Kept with the type.
@@ -1099,31 +1051,33 @@ function Horizon-Plan($d, [bool]$on) {
     $v = ([int]$pos) -band (-bnot 0x3800); if ($on) { $v = ([int]$pos) -bor 0x3800 }
     return [ordered]@{ osd_ah_pos = $v }
 }
-function Do-Horizon([string]$rest) {
+# set sticks / set horizon ($key says which): kept as "# sticks: on", "# horizon: on"; set controls gives
+# them to every drone of the type.
+function Do-Mark([string]$key, [string]$rest) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $on = $rest -match $script:STR['rx_on']; $off = $rest -match $script:STR['rx_off']
-    if (-not ($on -or $off)) { Usage (T 'n_horizonwhat'); return }
+    if (-not ($on -or $off)) { Usage (T "n_${key}what"); return }
     $word = (T 'w_on'); if ($off) { $word = (T 'w_off') }
-    Rule (T 'r_horizon' $word)
+    Rule (T "r_$key" $word)
     if (-not (Need-Bind)) { return }
     if (-not (Acquire)) { return }
     Step (T 's_readdrone')
     $d = Read-Drone
     $id = $d.id
     if (-not $id) { Fail (T 'f_noread'); return }
-    $plan = Horizon-Plan $d $on
-    if ($null -eq $plan) { Fail (T 'f_nohorizon'); return }
-    Kv (T 'kv_horizon') $word.ToLower()
+    if ($key -eq 'sticks') { $plan = Sticks-Plan $d $on } else { $plan = Horizon-Plan $d $on }
+    if ($null -eq $plan) { Fail (T "f_no$key"); return }
+    Kv (T "kv_$key") $word.ToLower()
     $type = Name-For $id
     if (-not $type) { return }
-    if (-not (Write-And-Verify $type $id $plan @())) {
-        Log "$id horizon NOT CONFIRMED"
-        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-    }
+    if (-not (Write-Or-Stop $type $id $plan "$id $key")) { return }
     $val = 'off'; if ($on) { $val = 'on' }
-    if ($script:droneOnly) { Own-Only "$type $id horizon $val" } else { Set-Mark-Saved $type 'horizon' $val; Ok (T 'ok_remembered' $type.ToUpper()) }
+    if ($script:droneOnly) {
+        $said = $val; if ($key -eq 'sticks') { $said = "on=$on" }   # the log has always put the two differently
+        Own-Only "$type $id $key $said"
+    } else { Set-Mark-Saved $type $key $val; Ok (T 'ok_remembered' $type.ToUpper()) }
     Write-Host ''
-    Bar (T 'b_horizon' $id $word (Took $clock)) 'Green'
+    Bar (T "b_$key" $id $word (Took $clock)) 'Green'
 }
 # ---------------------------------------------------------------- yaw / pitch / roll  more / less
 # Steps: roll and pitch 10 deg/s at centre and 30 at full stick, yaw 10 and 40, $times over
@@ -1140,22 +1094,13 @@ function Do-Tune([string[]]$axes, [int]$dir, [int]$times) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $word = (T 'w_more'); if ($dir -lt 0) { $word = (T 'w_less') }
     Rule (T 'r_tune' (($axes | ForEach-Object { T "ax_$_" }) -join ' + ') $word)
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readrates')
-    $d = Read-Drone
-    $id = $d.id
-    if (-not $id) { Fail (T 'f_noread'); return }
-    $name = Name-For $id
-    if (-not $name) { return }
-    $NAME = $name.ToUpper()
-    Kv (T 'kv_drone') "$NAME $id"
+    $d = Open-Drone 's_readrates'; if (-not $d) { return }
+    $id = $d.id; $name = $script:cur.name
     if ("$($d.vals['rates_type'])" -ne 'ACTUAL') { Fail (T 'f_notactual' $d.vals['rates_type']); return }
 
     $plan = [ordered]@{}
     foreach ($a in $axes) {
         if ($null -eq $d.vals["${a}_rc_rate"] -or $null -eq $d.vals["${a}_srate"]) { Fail (T 'f_noaxis' $a); return }
-        $base = 3; if ($a -eq 'yaw') { $base = 4 }
         $c0 = [int]$d.vals["${a}_rc_rate"]; $m0 = [int]$d.vals["${a}_srate"]
         $c1, $m1 = Axis-Next $a $c0 $m0 $dir $times
         $label = (T "ax_$a").ToLower()
@@ -1166,15 +1111,12 @@ function Do-Tune([string[]]$axes, [int]$dir, [int]$times) {
     if ($plan.Count -eq 0) { Note (T 'n_nochange'); return }
 
     # no question here: the command itself is the decision, and the opposite word undoes it
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
-    if (-not (Write-And-Verify $name $id $plan @())) {
-        Log "$name $id tune NOT CONFIRMED"
-        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-    }
+    Keep-Session $d $name
+    if (-not (Write-Or-Stop $name $id $plan "$name $id tune")) { return }
     if ($script:droneOnly) { Own-Only "$name $id tune" } else { Remember $name $plan }
     Log "$name $id tune $(Pairs $plan)"
     Write-Host ''
-    Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
+    Bar (T 'b_done' "$name $id" (Took $clock)) 'Green'
 }
 
 # ---------------------------------------------------------------- set controls -m: rates by hand
@@ -1280,16 +1222,8 @@ function Edit-Check($fields) {
 function Do-Edit([string[]]$only = @()) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Rule (T 'r_edit')
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readrates')
-    $d = Read-Drone
-    $id = $d.id
-    if (-not $id) { Fail (T 'f_noread'); return }
-    $name = Name-For $id
-    if (-not $name) { return }
-    $NAME = $name.ToUpper()
-    Kv (T 'kv_drone') "$NAME $id"
+    $d = Open-Drone 's_readrates'; if (-not $d) { return }
+    $id = $d.id; $name = $script:cur.name
     if ("$($d.vals['rates_type'])" -ne 'ACTUAL') { Fail (T 'f_notactual' $d.vals['rates_type']); return }
     $fields = @()
     foreach ($a in 'roll', 'pitch', 'yaw') {
@@ -1301,24 +1235,21 @@ function Do-Edit([string[]]$only = @()) {
         $fields += @{ key = "${a}_srate"; group = $a; label = (T 'kv_full' $label); unit = (T 'unit_dps'); mul = 10; step = 10; min = 20; max = 1000; text = "$([int]$d.vals["${a}_srate"] * 10)" }
         $fields += @{ key = "${a}_expo"; group = $a; label = (T 'ed_expo' $label); unit = ''; mul = 1; step = 5; min = 0; max = 100; text = "$([int]$d.vals["${a}_expo"])" }
     }
-    $r = Edit-Screen $fields "$NAME $id" $NAME
+    $r = Edit-Screen $fields "$name $id" $name
     if ($null -eq $r) { Note (T 'n_nothing'); return }
     $plan = [ordered]@{}
     foreach ($f in $fields) {
         $v = [int][Math]::Round([int]$f.text / $f.mul)
         $shown = "$([int]$d.vals[$f.key] * $f.mul)"; $now = "$($v * $f.mul)"
         $plan[$f.key] = $v
-        if ($shown -ne $now) { $touched = $true; Kv $f.label "$shown -> $now $($f.unit)".TrimEnd() }
+        if ($shown -ne $now) { Kv $f.label "$shown -> $now $($f.unit)".TrimEnd() }
     }
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
-    if (-not (Write-And-Verify $name $id $plan @())) {
-        Log "$name $id edit NOT CONFIRMED"
-        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-    }
+    Keep-Session $d $name
+    if (-not (Write-Or-Stop $name $id $plan "$name $id edit")) { return }
     if ($r.toProfile) { Remember $name $plan } else { Ok (T 'ok_drone_only') }
     Log "$name $id edit profile=$($r.toProfile) $(Pairs $plan)"
     Write-Host ''
-    Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
+    Bar (T 'b_done' "$name $id" (Took $clock)) 'Green'
 }
 # ---------------------------------------------------------------- throttle softer / sharper
 # "Softer" means smoother regular flight (user, 2026-12-10: "less punch during regular flight...
@@ -1470,34 +1401,23 @@ function Thr-Ladder {
 function Do-ThrEdit {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Rule (T 'r_thredit')
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readthr')
-    $d = Read-Drone
-    $id = $d.id
-    if (-not $id) { Fail (T 'f_noread'); return }
-    $name = Name-For $id
-    if (-not $name) { return }
-    $NAME = $name.ToUpper()
-    Kv (T 'kv_drone') "$NAME $id"
+    $d = Open-Drone 's_readthr'; if (-not $d) { return }
+    $id = $d.id; $name = $script:cur.name
     if (Thr-Refused $id) { return }
     if ($null -eq $d.vals['thr_mid'] -or $null -eq $d.vals['thr_expo']) { Fail (T 'f_nothr'); return }
     $held = Thr-Get $d.vals; $now = Thr-Plan $held
     $fields = @($now.Keys | ForEach-Object { @{ key = $_; group = 'thr'; label = (T "ed_$($_ -replace '_')"); unit = ''; mul = 1; step = 5; min = 0; max = 100; text = "$($now[$_])" } })
-    $r = Edit-Screen $fields "$NAME $id" $NAME (T 'ed_thrtitle')
+    $r = Edit-Screen $fields "$name $id" $name (T 'ed_thrtitle')
     if ($null -eq $r) { Note (T 'n_nothing'); return }
     $plan = [ordered]@{}; foreach ($f in $fields) { $plan[$f.key] = [int]$f.text }
     $typed = Thr-Get $plan
     Kv (T 'kv_thr') "$(Thr-Text $held) -> $(Thr-Text $typed)"
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
-    if (-not (Write-And-Verify $name $id $plan @())) {
-        Log "$name $id throttle edit NOT CONFIRMED"
-        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-    }
-    if ($r.toProfile) { Save-Curve $name $typed; Ok (T 'ok_remembered' $NAME) } else { Ok (T 'ok_drone_only') }
+    Keep-Session $d $name
+    if (-not (Write-Or-Stop $name $id $plan "$name $id throttle edit")) { return }
+    if ($r.toProfile) { Save-Curve $name $typed; Ok (T 'ok_remembered' $name) } else { Ok (T 'ok_drone_only') }
     Log "$name $id throttle edit profile=$($r.toProfile) $(Pairs $plan)"
     Write-Host ''
-    Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
+    Bar (T 'b_done' "$name $id" (Took $clock)) 'Green'
 }
 # The curve $times throttle steps away: $dir 1 softer, -1 stiffer. Returns @(mid, expo); the same
 # curve back means the end of the range. Each step aims at 1 % (10 of 1000) less or more punch.
@@ -1535,16 +1455,8 @@ function Do-Throttle([int]$dir, [int]$times) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $word = (T 'w_softer'); if ($dir -lt 0) { $word = (T 'w_stiffer') }
     Rule (T 'r_thr' $word)
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readthr')
-    $d = Read-Drone
-    $id = $d.id
-    if (-not $id) { Fail (T 'f_noread'); return }
-    $name = Name-For $id
-    if (-not $name) { return }
-    $NAME = $name.ToUpper()
-    Kv (T 'kv_drone') "$NAME $id"
+    $d = Open-Drone 's_readthr'; if (-not $d) { return }
+    $id = $d.id; $name = $script:cur.name
     if (Thr-Refused $id) { return }
     if ($null -eq $d.vals['thr_mid'] -or $null -eq $d.vals['thr_expo']) { Fail (T 'f_nothr'); return }
 
@@ -1566,15 +1478,12 @@ function Do-Throttle([int]$dir, [int]$times) {
     # no question, as with the axes: the opposite word goes back. Always the whole curve, so the
     # profile's is complete on its own.
     $plan = Thr-Plan $to
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
-    if (-not (Write-And-Verify $name $id $plan @())) {
-        Log "$name $id throttle NOT CONFIRMED"
-        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-    }
-    if ($script:droneOnly) { Own-Only "$name $id throttle" } else { Save-Curve $name @($nm, $ne); Ok (T 'ok_remembered' $NAME) }
+    Keep-Session $d $name
+    if (-not (Write-Or-Stop $name $id $plan "$name $id throttle")) { return }
+    if ($script:droneOnly) { Own-Only "$name $id throttle" } else { Save-Curve $name @($nm, $ne); Ok (T 'ok_remembered' $name) }
     Log "$name $id throttle $(Pairs $plan)"
     Write-Host ''
-    Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
+    Bar (T 'b_done' "$name $id" (Took $clock)) 'Green'
 }
 
 # The curve for a known lift-off power P (%): of the curves softer / stiffer may choose, the one
@@ -1870,14 +1779,7 @@ function Stiff-Level([string]$name) {
     if (Test-Path $file) { $m = (Get-Content $file -Encoding UTF8 | Select-String -Pattern '^# stiffness:\s*(-?\d+)' | Select-Object -First 1); if ($m) { return [int]$m.Matches[0].Groups[1].Value } }
     return 0
 }
-function Set-Stiff-Level([string]$name, [int]$level) {
-    $file = Join-Path $presets "$name.txt"
-    if (-not (Test-Path $file)) { Save-Preset $name ([ordered]@{}) }
-    $cur = @(Get-Content $file -Encoding UTF8 | Where-Object { $_ -notmatch '^# stiffness:' })
-    $head = @($cur | Where-Object { $_ -match '^#' }); $rest = @($cur | Where-Object { $_ -notmatch '^#' })
-    Set-Content $file ($head + "# stiffness: $level" + $rest) -Encoding utf8
-    Log "$name stiffness level $level"
-}
+function Set-Stiff-Level([string]$name, [int]$level) { Set-Mark-Saved $name 'stiffness' $level "stiffness level $level" }
 function Signed([int]$n) { if ($n -gt 0) { return "+$n" }; return "$n" }
 
 # pid -m: the same editor on the PID values the drone holds now (roll and pitch P, I, D, D min or
@@ -1886,16 +1788,8 @@ function Signed([int]$n) { if ($n -gt 0) { return "+$n" }; return "$n" }
 function Do-PidEdit {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Rule (T 'r_pidedit')
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readpid')
-    $d = Read-Drone
-    $id = $d.id
-    if (-not $id) { Fail (T 'f_noread'); return }
-    $name = Name-For $id
-    if (-not $name) { return }
-    $NAME = $name.ToUpper()
-    Kv (T 'kv_drone') "$NAME $id"
+    $d = Open-Drone 's_readpid'; if (-not $d) { return }
+    $id = $d.id; $name = $script:cur.name
     if ($null -eq $d.vals['p_roll'] -or $null -eq $d.vals['p_pitch']) { Fail (T 'f_nopid'); return }
     [void](Pid-Base $d)   # keep the record of how the drone arrived before anything is typed over it
     $fields = @()
@@ -1907,7 +1801,7 @@ function Do-PidEdit {
             $fields += @{ key = $key; group = $a; label = "$((T "ax_$a").ToLower()) $($pt[1])"; unit = ''; mul = 1; step = 1; min = 0; max = 250; text = "$([int]$d.vals[$key])" }
         }
     }
-    $r = Edit-Screen $fields "$NAME $id" $NAME (T 'ed_pidtitle')
+    $r = Edit-Screen $fields "$name $id" $name (T 'ed_pidtitle')
     if ($null -eq $r) { Note (T 'n_nothing'); return }
     $plan = [ordered]@{}
     foreach ($f in $fields) {
@@ -1915,30 +1809,19 @@ function Do-PidEdit {
         if ("$([int]$d.vals[$f.key])" -ne "$([int]$f.text)") { Kv $f.label "$([int]$d.vals[$f.key]) -> $([int]$f.text)" }
     }
     Write-Host "$IND[!] $(T 'w_risky')" -ForegroundColor Yellow
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
-    if (-not (Write-And-Verify $name $id $plan @())) {
-        Log "$name $id pid edit NOT CONFIRMED"
-        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-    }
-    if ($r.toProfile) { Save-Preset $name $plan; Set-Stiff-Level $name 0; Ok (T 'ok_remembered' $NAME) } else { Ok (T 'ok_drone_only') }
+    Keep-Session $d $name
+    if (-not (Write-Or-Stop $name $id $plan "$name $id pid edit")) { return }
+    if ($r.toProfile) { Save-Preset $name $plan; Set-Stiff-Level $name 0; Ok (T 'ok_remembered' $name) } else { Ok (T 'ok_drone_only') }
     Log "$name $id pid edit profile=$($r.toProfile) $(Pairs $plan)"
     Write-Host ''
-    Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
+    Bar (T 'b_done' "$name $id" (Took $clock)) 'Green'
 }
 function Do-Stiff([int]$dir) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $word = (T 'w_stiffer'); if ($dir -lt 0) { $word = (T 'w_softer') }
     Rule (T 'r_stiff' $word)
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readpid')
-    $d = Read-Drone
-    $id = $d.id
-    if (-not $id) { Fail (T 'f_noread'); return }
-    $name = Name-For $id
-    if (-not $name) { return }
-    $NAME = $name.ToUpper()
-    Kv (T 'kv_drone') "$NAME $id"
+    $d = Open-Drone 's_readpid'; if (-not $d) { return }
+    $id = $d.id; $name = $script:cur.name
     if ($null -eq $d.vals['p_roll'] -or $null -eq $d.vals['p_pitch']) { Fail (T 'f_nopid'); return }
 
     $base = Pid-Base $d $name
@@ -1965,14 +1848,11 @@ function Do-Stiff([int]$dir) {
     if (-not (Ask (T 'q_apply'))) { Note (T 'n_nothing'); return }
 
     $todo = [ordered]@{}; foreach ($k in $want.Keys) { if ("$($d.vals[$k])" -ne "$($want[$k])") { $todo[$k] = $want[$k] } }
-    $script:cur = @{ id = $id; name = $name; craft = $d.craft; mixer = $d.mixer; yawrev = "$($d.vals['yaw_motors_reversed'])" }
-    if ($todo.Count -and -not (Write-And-Verify $name $id $todo @())) {
-        Log "$name $id stiffness NOT CONFIRMED"
-        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-    }
-    if ($script:droneOnly) { Own-Only "$name $id stiffness level $new" } else { Set-Stiff-Level $name $new; Ok (T 'ok_remembered' $NAME) }
+    Keep-Session $d $name
+    if ($todo.Count -and -not (Write-Or-Stop $name $id $todo "$name $id stiffness")) { return }
+    if ($script:droneOnly) { Own-Only "$name $id stiffness level $new" } else { Set-Stiff-Level $name $new; Ok (T 'ok_remembered' $name) }
     Write-Host ''
-    Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
+    Bar (T 'b_done' "$name $id" (Took $clock)) 'Green'
 }
 
 # ---------------------------------------------------------------- bfset
@@ -2123,15 +2003,8 @@ function Do-Bfset([string]$rest) {
     }
 
     # the bound drone, and its type
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readdrone')
-    $d = Read-Drone
-    $id = $d.id
-    if (-not $id) { Fail (T 'f_noread'); return }
-    $type = Name-For $id; if (-not $type) { return }
-    $NAME = $type.ToUpper()
-    Kv (T 'kv_drone') "$NAME $id"
+    $d = Open-Drone 's_readdrone'; if (-not $d) { return }
+    $id = $d.id; $type = $script:cur.name
     if ($null -eq $d.vals[$key]) { Fail (T 'f_bfabsent' $key); return }
     if ($key -match '^thr_(mid|expo|hover)$' -and (Thr-Refused $id)) { return }
     if ($key -match '^(roll|pitch|yaw)_(rc_rate|srate|expo)$' -and "$($d.vals['rates_type'])" -ne 'ACTUAL') { Fail (T 'f_notactual' $d.vals['rates_type']); return }
@@ -2142,14 +2015,11 @@ function Do-Bfset([string]$rest) {
     if ($BFOWN -contains $key) { $pos = $d.vals["osd_${key}_pos"]; if ($null -ne $pos -and (([int]$pos) -band 0x3800) -eq 0) { Warn (T 'w_name_hidden') } }
     if ($pidKeys -contains $key) { [void](Pid-Base $d) }   # the record of how the drone arrived
     Orig-Add $d @($key)
-    if (-not (Write-And-Verify $type $id ([ordered]@{ $key = $val }) @())) {
-        Log "$type $id bfset $key=$val NOT CONFIRMED"
-        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-    }
+    if (-not (Write-Or-Stop $type $id ([ordered]@{ $key = $val }) "$type $id bfset $key=$val")) { return }
     if ($BFOWN -contains $key) { if ($key -eq 'craft_name') { $script:cur.craft = $val }; Ok (T 'ok_drone_only') } elseif ($script:droneOnly) { Own-Only "$type $id bfset" } else { Bf-Keep $type $key $val $d.vals }
     Log "$type $id bfset $key '$($d.vals[$key])' -> '$val'"
     Write-Host ''
-    Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
+    Bar (T 'b_done' "$type $id" (Took $clock)) 'Green'
 }
 
 # ---------------------------------------------------------------- motors, status, help
@@ -2168,14 +2038,8 @@ function Do-Motors([int]$secs = 1, [switch]$Quiet) {
 function Do-Info {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Rule (T 'r_info')
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readonly')
-    $d = Read-Drone -Health
-    if (-not $d.id) { Fail (T 'f_noread'); return }
-    $name = Name-For $d.id; if (-not $name) { return }
-    $who = "$($name.ToUpper()) $($d.id)"
-    Kv (T 'kv_drone') $who
+    $d = Open-Drone 's_readonly' -Health; if (-not $d) { return }
+    $who = "$($script:cur.name) $($d.id)"
     Info-Rows $d
     Log "$who info"
     Write-Host ''
@@ -2391,15 +2255,9 @@ function Do-Profile([string]$name, [bool]$diff) {
 function Do-Diff {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Rule (T 'r_diff')
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readonly')
-    $d = Read-Drone
-    if (-not $d.id) { Fail (T 'f_noread'); return }
-    $name = Name-For $d.id; if (-not $name) { return }
-    Thr-Band $name
-    $who = "$($name.ToUpper()) $($d.id)"
-    Kv (T 'kv_drone') $who
+    $d = Open-Drone 's_readonly'; if (-not $d) { return }
+    Thr-Band $script:cur.name
+    $who = "$($script:cur.name) $($d.id)"
     $orig = Orig-Values $d.id
     if ($null -eq $orig) { Fail (T 'df_none'); return }
     $rows = @(Diff-Compare $d $orig | Where-Object { $_.known })
@@ -2413,15 +2271,9 @@ function Do-Diff {
 function Do-Restore {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Rule (T 'r_restore')
-    if (-not (Need-Bind)) { return }
-    if (-not (Acquire)) { return }
-    Step (T 's_readdrone')
-    $d = Read-Drone
-    $id = $d.id
-    if (-not $id) { Fail (T 'f_noread'); return }
-    $name = Name-For $id; if (-not $name) { return }
-    $who = "$($name.ToUpper()) $id"
-    Kv (T 'kv_drone') $who
+    $d = Open-Drone 's_readdrone'; if (-not $d) { return }
+    $id = $d.id; $name = $script:cur.name
+    $who = "$name $id"
     $orig = Orig-Values $id
     if ($null -eq $orig) { Fail (T 'df_none'); return }
     $rows = @(Diff-Compare $d $orig | Where-Object { $_.changed })
@@ -2432,10 +2284,7 @@ function Do-Restore {
         foreach ($k in $r.keys) { if ("$($orig[$k])" -ne "$($d.vals[$k])") { $plan[$k] = $orig[$k] } }
     }
     if (-not (Ask (T 'q_apply'))) { Note (T 'n_nothing'); return }
-    if (-not (Write-And-Verify $name $id $plan @())) {
-        Log "$name $id restore NOT CONFIRMED"
-        Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-    }
+    if (-not (Write-Or-Stop $name $id $plan "$name $id restore")) { return }
     Log "$name $id restore $(Pairs $plan)"
     Write-Host ''
     Bar (T 'b_restored' $who (Took $clock)) 'Green'
@@ -2488,24 +2337,15 @@ function Do-Undo {
         foreach ($f in $u.files) { if ("$($now[$f.file])" -cne $f.now) { Fail (T 'f_undofile' $f.name); return } }
         $who = (@($u.files | ForEach-Object { $_.name }) -join ', ')
         if ($u.drone) {
-            if (-not (Need-Bind)) { return }
-            if ($u.drone.full -ne $script:boundId) { Fail (T 'f_undodrone' $u.drone.id); return }
-            if (-not (Acquire)) { return }
-            Step (T 's_readdrone')
-            $d = Read-Drone
-            $id = $d.id
-            if (-not $id) { Fail (T 'f_noread'); return }
-            $name = Name-For $id; if (-not $name) { return }
-            $who = "$($name.ToUpper()) $id"
-            Kv (T 'kv_drone') $who
+            if ($script:cur -and $u.drone.full -ne $script:boundId) { Fail (T 'f_undodrone' $u.drone.id); return }
+            $d = Open-Drone 's_readdrone'; if (-not $d) { return }
+            $id = $d.id; $name = $script:cur.name
+            $who = "$name $id"
             $plan = [ordered]@{}; $was = @{}; foreach ($k in $d.vals.Keys) { $was[$k] = $d.vals[$k] }
             foreach ($k in $u.drone.old.Keys) { if ("$($d.vals[$k])" -cne $u.drone.old[$k]) { $plan[$k] = $u.drone.old[$k]; $was[$k] = $u.drone.old[$k] } }
             if ($plan.Count) {
                 Undo-Rows $d.vals $was @($plan.Keys)
-                if (-not (Write-And-Verify $name $id $plan @())) {
-                    Log "$name $id undo NOT CONFIRMED"
-                    Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
-                }
+                if (-not (Write-Or-Stop $name $id $plan "$name $id undo")) { return }
             }
             if ($u.drone.beeps) { Note (T 'n_undobeeps') }
         }
@@ -2714,10 +2554,10 @@ function Route([string]$line, [string]$low) {
         elseif ($rest -match ('(?i)^\s*-' + (Opt 'p') + '\s+("([^"]+)"|(\S+))\s*(.*)$')) { Go 'set' { Do-ProfileTune "$($Matches[2])$($Matches[3])" $Matches[4] } }
         elseif ($rest.ToLower() -match $script:STR['rx_liftoff']) { Go 'set' { Do-Liftoff $rest.Substring($Matches[0].Length) } }
         elseif ($rest.ToLower() -match $script:STR['rx_name']) { Go 'set' { Do-Name $rest.Substring($Matches[0].Length) } -OneDrone }
-        elseif ($rest.ToLower() -match $script:STR['rx_sticks']) { Go 'set' { Do-Sticks $rest.ToLower().Substring($Matches[0].Length) } -OneDrone }
+        elseif ($rest.ToLower() -match $script:STR['rx_sticks']) { Go 'set' { Do-Mark 'sticks' $rest.ToLower().Substring($Matches[0].Length) } -OneDrone }
         elseif ($rest.ToLower() -match $script:STR['rx_ctl'] -and (Opt-M $rest)) { Go 'edit' { Do-Edit } -OneDrone }
         elseif ($rest.ToLower() -match $script:STR['rx_setthr'] -and (Opt-M $rest)) { Go 'edit' { Do-ThrEdit } -OneDrone }
-        elseif ($rest.ToLower() -match $script:STR['rx_horizon']) { Go 'set' { Do-Horizon $rest.ToLower().Substring($Matches[0].Length) } -OneDrone }
+        elseif ($rest.ToLower() -match $script:STR['rx_horizon']) { Go 'set' { Do-Mark 'horizon' $rest.ToLower().Substring($Matches[0].Length) } -OneDrone }
         elseif ($rest.ToLower() -match "$($script:STR['rx_ctl'])|$($script:STR['rx_setthr'])") { Go 'set' { Do-Fix $rest } -OneDrone }
         else { Go 'bad' { Do-Fix $rest } }
     }

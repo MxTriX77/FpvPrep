@@ -25,7 +25,6 @@
     rx_remove = '^(rm|rem|remove|del|delete)(\s+|$)'
     rx_exit   = '^(exit|quit|q)$'
     rx_motor  = 'motor'
-    rx_full   = 'full|long'
     rx_quiet_flag = '(--)?(quiet|silent)[\s_-]*(motors?|check)'
     rx_full_flag  = '(--)?full[\s_-]*(motors?|check)'
     rx_flag_strip = '(--)?(quiet|silent|full|no)[\s_-]*(motors?|check)|--bf'
@@ -168,7 +167,6 @@
 
     # ---- fix
     n_fixwhat = 'set what?   set rates   /   set throttle   /   set name NAME   /   set sticks on'
-    f_bindfirst = 'bind to a drone first:  bind "NAME"'
     r_fix = 'SET  //  {0}'; w_ctl = 'RATES'; w_thr = 'THROTTLE'
     s_readdrone = 'reading the drone'
     f_nopreset = 'no saved settings for {0}'
@@ -209,7 +207,6 @@
     ax_yaw = 'YAW'; ax_pitch = 'PITCH'; ax_roll = 'ROLL'
     w_more = 'MORE'; w_less = 'LESS'
     s_readrates = 'reading current rates'
-    f_unknown = 'do not know what quad this is. first:  bind "NAME"'
     f_notactual = "this drone's rates are in '{0}' format, not ACTUAL. Axis tuning does not work on it."
     f_noaxis = 'rates for {0} not found in the config.'
     n_limit = '{0}: already at the limit'
