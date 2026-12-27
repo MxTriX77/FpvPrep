@@ -22,6 +22,7 @@ Double-click `FPV.cmd`. Keep Betaflight Configurator closed or disconnected: onl
 | `set rates -m` | Opens a full-screen editor on the rates the drone holds now (roll, pitch, yaw: near centre, full stick, expo). Up/down move, digits type, left/right step a value or choose where to write: this drone only, or this drone and the type's profile. Enter writes and closes, Esc cancels. |
 | `set horizon on`, `set horizon off` | Shows or hides the horizon line on the OSD, where the drone already has it. Remembered for the quad type. |
 | `yaw more -p NAME`, `throttle softer -p NAME`, `pid stiffer -p NAME` (or `set -p NAME yaw more`) | The tuning words applied to a saved profile, with no drone connected. Every drone of that name gets the result on its next `set rates` (or `set throttle`, for the curve). A profile with no throttle curve steps from the standard start curve. |
+| `yaw more -drone`, `throttle softer -drone`, `pid stiffer -drone`, `set sticks on -drone`, `set horizon off -drone`, `bfset SETTING=VALUE -drone` | This drone only: written to the bound drone, the profile stays as it is. A step starts from what this drone holds, so saying it again goes one further. With `-m` the editor opens with "this drone only" chosen. It lasts until the next `set rates` (or `set throttle`) on that drone, which writes the profile again. A later `yaw more` without `-drone` saves the numbers this drone then holds. |
 | `set name NAME` | Changes the name the drone shows on its OSD. Latin letters, digits, space and `_ . -`, up to 16 characters. |
 | `bfset WORD` | Lists the drone's Betaflight settings with that word in their name, with their values. Writes nothing and needs no bind. |
 | `bfset SETTING=VALUE` | Writes one Betaflight setting, under its own name, to the bound drone and reads it back, for example `bfset tpa_rate=50`. It is kept in the profile, so `set rates` gives it to every drone of the type; `craft_name` and `pilot_name` stay on the one drone. If the drone refuses a value, the allowed range is shown. |
@@ -107,6 +108,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.15 | Several commands on one line. `&&` joins settings into one visit to the drone: read once, saved once, all or nothing. `\|` runs commands one after the other and stops at the first that fails |
 | 2.15.1 | set liftoff reads the number on the curve of the drone that was flown, not of the one on the cable, and the same number typed again changes nothing. A fitted curve may lift off up to 50 on the stick, which heavy types need to be smooth |
 | 2.16 | set sound and radio removed. A profile that already has the beeps saved as off or on keeps it, and set rates still writes it |
+| 2.17 | -drone: a change for this drone only, the profile stays |
 
 ## What the health check reads
 

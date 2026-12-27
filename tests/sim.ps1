@@ -1078,6 +1078,53 @@ function Clear-Host { $script:cleared++ }
 $o = (Line $C.clear) + (Line 'cls'); $fancy = $was
 Check 'clear and cls empty the screen, print nothing, and the drone stays bound' ($script:cleared -eq 2 -and $o -eq '' -and $script:sent.Count -eq $n0 -and $script:cur.id -eq $who)
 
+# ---------------------------------------------------------------- -drone: this drone only
+$OD = $C.opt_drone
+Set-Content (Join-Path $data 'presets\OWN.txt') -Encoding utf8 -Value @('# rates and a curve', '# stiffness: 1', 'set roll_srate = 25', 'set yaw_rc_rate = 12', 'set yaw_srate = 40', 'set thr_mid = 100', 'set thr_expo = 78')
+$own = Preset 'OWN'
+$script:fc = New-FC '0d0d11110000222233334444' 'OWN20'; $o = Line "$($C.bind) OWN"; $o = Line $C.fix_all; $arrived = "$(Val 'p_roll') $(Val 'p_pitch')"
+$o = Line "$($C.yaw_more) $OD"
+Check '-drone: the drone changes, the profile stays, and the screen says so' ((Val 'yaw_rc_rate') -eq '13' -and (Val 'yaw_srate') -eq '44' -and (Preset 'OWN') -ceq $own -and (Has $o 'ok_drone_only') -and -not $o.Contains((T 'ok_remembered' 'OWN')))
+$w = $C.yaw_more -split ' '; $o = Line "$($w[0]) $($OD.ToUpper()) $($w[1])"; $o = Line "$OD $($C.yaw_more)"
+Check '-drone may stand anywhere, in either case, and each time goes one step on from what the drone holds' ((Val 'yaw_rc_rate') -eq '15' -and (Val 'yaw_srate') -eq '52' -and (Preset 'OWN') -ceq $own)
+$o = Line $C.fix_ctl
+Check 'set rates puts the type''s values back on that drone' ((Val 'yaw_rc_rate') -eq '12' -and (Val 'yaw_srate') -eq '40' -and (Preset 'OWN') -ceq $own)
+Thr-Band 'OWN'; $c1 = Thr-Next 100 78 1 1; $c2 = Thr-Next $c1[0] $c1[1] 1 1
+$o = Line "$($C.thr_softer) $OD"; $h1 = Curve; $o = Line "$($C.thr_softer) $OD"
+Check 'throttle softer -drone twice is two steps, and the type keeps its curve' ($h1 -eq ($c1 -join '/') -and (Curve) -eq ($c2 -join '/') -and (Preset 'OWN') -ceq $own -and (Has $o 'ok_drone_only'))
+$o = Line $C.thr_softer
+Check 'without -drone the step is the type''s own again, from the type''s curve' ((Curve) -eq ($c1 -join '/') -and (Preset 'OWN') -match "set thr_mid = $($c1[0])\s" -and $o.Contains((T 'ok_remembered' 'OWN')))
+Set-Content (Join-Path $data 'presets\OWN.txt') $own -Encoding utf8 -NoNewline
+$b = Pid-Base @{ id = '0d0d1111'; vals = $script:fc.profile }
+$o = Line "$($C.pid_stiffer) $OD" @('y'); $l2 = Val 'p_roll'; $o = Line "$($C.pid_stiffer) $OD" @('y')
+Check 'pid stiffer -drone twice: levels 2 and 3 on the drone, level 1 stays with the type' ($l2 -eq "$((Pid-Wanted $b 2)['p_roll'])" -and (Val 'p_roll') -eq "$((Pid-Wanted $b 3)['p_roll'])" -and $o.Contains('+2 -> +3') -and (Preset 'OWN') -ceq $own)
+$was = Val 'p_roll'; $o = Line "$($C.pid_softer) $OD" @('n')
+Check 'pid -drone still asks, and no means no' ((Val 'p_roll') -eq $was -and (Has $o 'n_nothing'))
+$o = (Line "$($C.sticks_on) $OD") + (Line "$($C.hor_on) $OD")
+Check 'sticks and horizon -drone: shown on this drone, no choice kept with the type' ((Val 'osd_stick_overlay_left_pos') -eq '14567' -and ([int](Val 'osd_ah_pos') -band 0x3800) -eq 0x3800 -and (Preset 'OWN') -ceq $own)
+$o = Line "$($C.bfset) deadband=9 $OD"
+Check 'bfset -drone writes the drone and not the profile' ((Val 'deadband') -eq '9' -and (Preset 'OWN') -ceq $own -and (Has $o 'ok_drone_only'))
+$o = Line "$($C.fix_ctl) $OD"
+Check 'set rates -drone is set rates: it never changed the profile' ((Val 'yaw_srate') -eq '40' -and (Preset 'OWN') -ceq $own)
+$n0 = $script:sent.Count; $said = @()
+foreach ($l in "$($C.yaw_more) $OD $popt OWN", "$($C.bfset) deadband=5 $popt OWN $OD", "$($C.liftoff) 40 $OD", "$($C.bind) OWN $OD", "$($C.motors) $OD", "$($C.rem) OWN $OD", "$($C.restore) $OD", "$($C.status) $OD") { $said += [int](Has (Line $l @('y')) 'n_dwhat') }
+Check '-drone where it means nothing is refused: nothing is sent, saved or removed' (($said -join '') -eq '11111111' -and $script:sent.Count -eq $n0 -and (Preset 'OWN') -ceq $own)
+Check 'inside quotes it is part of the name' ((Take-Own "$($C.bind) `"A $OD`"") -eq "$($C.bind) `"A $OD`"" -and -not $script:droneOnly)
+$o = Line "$($C.yaw_more) $OD && $($C.roll_more)"
+Check 'in a line joined with && it goes for its own command only' ((Val 'yaw_srate') -eq '44' -and (Val 'roll_srate') -eq '28' -and (Preset 'OWN') -match 'set roll_srate = 28' -and (Preset 'OWN') -match 'set yaw_srate = 40\s' -and (Has $o 'n_own'))
+Set-Content (Join-Path $data 'presets\OWN.txt') $own -Encoding utf8 -NoNewline
+$before = $script:saves; $o = Line "$($C.fix_ctl) && $($C.yaw_more) $OD && $($C.liftoff) 40 $OD"
+Check 'one refused -drone in such a line and none of it runs' ($script:saves -eq $before -and (Has $o 'n_linenot') -and (Preset 'OWN') -ceq $own)
+$o = Line "$($C.fix_ctl) | $($C.yaw_more) $OD | $($C.roll_more)"
+Check 'in a line joined with | too, and the next command is remembered again' ((Val 'yaw_srate') -eq '44' -and (Preset 'OWN') -match 'set yaw_srate = 40\s' -and (Preset 'OWN') -match 'set roll_srate = 28')
+$script:fc = New-FC '0d0d22220000222233334444' 'NEW20'; $o = Line "$($C.bind) OWNEW"; $o = Line "$($C.yaw_more) $OD"
+Check 'a type with no profile yet does not get one from -drone' ((Has $o 'ok_drone_only') -and -not (Test-Path (Join-Path $data 'presets\OWNEW.txt')))
+Set-Content (Join-Path $data 'presets\OWN.txt') $own -Encoding utf8 -NoNewline
+$script:fc = New-Newer '0d0d33330000222233334444' 'OWN20'; $o = Line "$($C.bind) OWN"; $o = Line $C.set_thr; $t0 = Curve3
+Thr-Band 'OWN'; $o = Line "$($C.thr_softer) $OD"; $t1 = Curve3; $x1 = Thr-Text (Thr-For $c1 $true); $o = Line "$($C.thr_softer) $OD"; $t2 = Curve3
+$p0, $p1, $p2 = @($t0, $t1, $t2 | ForEach-Object { $n = [int[]]($_ -split ' / '); $tb = Thr-Table $n[0] $n[2] $n[1]; (Thr-Power $tb (Thr-Stick $tb 500)) | Out-Null; $mx = 0; for ($q = Thr-Stick $tb 500; $q -lt (Thr-Stick $tb 850) - 10; $q += 2) { $mx = [Math]::Max($mx, (Thr-Power $tb ($q + 10)) - (Thr-Power $tb $q)) }; $mx })
+Check 'newer firmware: throttle softer -drone steps on from what the drone holds, softer each time' ($t1 -eq $x1 -and $t2 -ne $t1 -and $p1 -lt $p0 -and $p2 -lt $p1 -and (Preset 'OWN') -ceq $own)
+
 # ---------------------------------------------------------------- the safety limit
 # everything the console ever sent must pass bf.ps1's own guard
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'bf.ps1'), [ref]$null, [ref]$null)

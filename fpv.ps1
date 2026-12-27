@@ -9,6 +9,7 @@
 #   set liftoff N [-p NAME]     the OSD throttle at lift-off; refits the type's curve outside 30-50
 #   set sticks on|off           show or hide the stick pictures on the OSD
 #   yaw more, pitch roll less   adjust the bound drone; the change is remembered for the type
+#   yaw more -drone             the same for this drone only, the type's profile stays as it is
 # All text and command words come from lang\<Lang>.ps1; this file holds only the logic.
 # Every exchange with the drone goes through bf.ps1, which refuses anything about switches,
 # channels, receiver, failsafe or pins before the port is opened.
@@ -48,7 +49,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.16'
+$VERSION = '2.17'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:boundId = ''      # its whole chip id
 # several commands on one line: $batch while a && group runs; $bad: the command just run failed or was
@@ -425,6 +426,11 @@ function Drop-Hover([string]$name) {
 function Remember([string]$name, $add) {
     Save-Preset $name $add
     Ok (T 'ok_remembered' $name.ToUpper())
+}
+# The other way, for a command with -drone: written to this drone, the profile left as it is
+function Own-Only([string]$what) {
+    Log "$what drone only"
+    if (Planning) { Note (T 'n_own') } else { Ok (T 'ok_drone_only') }
 }
 # Writes a set of values (plus extra raw commands), then reads back. True when all are in.
 function Write-And-Verify([string]$name, [string]$id, $set, [string[]]$more) {
@@ -1058,8 +1064,7 @@ function Do-Sticks([string]$rest) {
         Log "$id sticks NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
     }
-    Set-Sticks-Saved $type ([bool]$on)
-    Ok (T 'ok_remembered' $type.ToUpper())
+    if ($script:droneOnly) { Own-Only "$type $id sticks on=$([bool]$on)" } else { Set-Sticks-Saved $type ([bool]$on); Ok (T 'ok_remembered' $type.ToUpper()) }
     Write-Host ''
     Bar (T 'b_sticks' $id $word (Took $clock)) 'Green'
 }
@@ -1093,8 +1098,7 @@ function Do-Horizon([string]$rest) {
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
     }
     $val = 'off'; if ($on) { $val = 'on' }
-    Set-Mark-Saved $type 'horizon' $val
-    Ok (T 'ok_remembered' $type.ToUpper())
+    if ($script:droneOnly) { Own-Only "$type $id horizon $val" } else { Set-Mark-Saved $type 'horizon' $val; Ok (T 'ok_remembered' $type.ToUpper()) }
     Write-Host ''
     Bar (T 'b_horizon' $id $word (Took $clock)) 'Green'
 }
@@ -1144,7 +1148,7 @@ function Do-Tune([string[]]$axes, [int]$dir, [int]$times) {
         Log "$name $id tune NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
     }
-    Remember $name $plan
+    if ($script:droneOnly) { Own-Only "$name $id tune" } else { Remember $name $plan }
     Log "$name $id tune $(Pairs $plan)"
     Write-Host ''
     Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
@@ -1162,7 +1166,7 @@ function Edit-Screen($fields, [string]$who, [string]$NAME, [string]$title = (T '
         Add-Type -Namespace FpvPrep -Name Vt -MemberDefinition '[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int n); [DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr h, out uint m); [DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr h, uint m);' -ErrorAction SilentlyContinue
         $hOut = [FpvPrep.Vt]::GetStdHandle(-11); $mode = 0; [void][FpvPrep.Vt]::GetConsoleMode($hOut, [ref]$mode); [void][FpvPrep.Vt]::SetConsoleMode($hOut, $mode -bor 4)
     } catch { }
-    $esc = [char]27; $row = 0; $fresh = $true; $toProfile = $true; $msg = ''; $result = $null
+    $esc = [char]27; $row = 0; $fresh = $true; $toProfile = -not $script:droneOnly; $msg = ''; $result = $null
     $fg = [Console]::ForegroundColor; $bg = [Console]::BackgroundColor
     [Console]::Write("$esc[?1049h$esc[2J"); [Console]::CursorVisible = $false
     try {
@@ -1527,6 +1531,8 @@ function Do-Throttle([int]$dir, [int]$times) {
     # drone's own kind
     $tc = Thr-Of $name $id; if (-not $tc) { $tc = $held }
     Thr-Band $name
+    # with -drone from the curve this drone holds, when that is not the type's
+    if ($script:droneOnly -and (Thr-Text (Thr-For $tc (Thr-Newer $id))) -ne (Thr-Text $held)) { $tc = $held }
     $mid, $expo = Thr-For $tc $false
     $nm, $ne = Thr-Next $mid $expo $dir $times
 
@@ -1542,7 +1548,7 @@ function Do-Throttle([int]$dir, [int]$times) {
         Log "$name $id throttle NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
     }
-    Save-Curve $name @($nm, $ne); Ok (T 'ok_remembered' $NAME)
+    if ($script:droneOnly) { Own-Only "$name $id throttle" } else { Save-Curve $name @($nm, $ne); Ok (T 'ok_remembered' $NAME) }
     Log "$name $id throttle $(Pairs $plan)"
     Write-Host ''
     Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
@@ -1914,6 +1920,12 @@ function Do-Stiff([int]$dir) {
 
     $base = Pid-Base $d $name
     $old = Stiff-Level $name
+    if ($script:droneOnly) {   # from the level this drone holds, when it holds one
+        foreach ($n in @($old) + @(-2..3)) {
+            $at = Pid-Wanted $base $n
+            if (-not @($at.Keys | Where-Object { "$($d.vals[$_])" -ne "$($at[$_])" }).Count) { $old = $n; break }
+        }
+    }
     $new = [Math]::Max(-2, [Math]::Min(3, $old + $dir))
     if ($new -eq $old) { Note (T 'n_stifflimit' (Signed $old)); return }
     $want = Pid-Wanted $base $new
@@ -1935,8 +1947,7 @@ function Do-Stiff([int]$dir) {
         Log "$name $id stiffness NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
     }
-    Set-Stiff-Level $name $new
-    Ok (T 'ok_remembered' $NAME)
+    if ($script:droneOnly) { Own-Only "$name $id stiffness level $new" } else { Set-Stiff-Level $name $new; Ok (T 'ok_remembered' $NAME) }
     Write-Host ''
     Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
 }
@@ -2112,7 +2123,7 @@ function Do-Bfset([string]$rest) {
         Log "$type $id bfset $key=$val NOT CONFIRMED"
         Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
     }
-    if ($BFOWN -contains $key) { if ($key -eq 'craft_name') { $script:cur.craft = $val }; Ok (T 'ok_drone_only') } else { Bf-Keep $type $key $val $d.vals }
+    if ($BFOWN -contains $key) { if ($key -eq 'craft_name') { $script:cur.craft = $val }; Ok (T 'ok_drone_only') } elseif ($script:droneOnly) { Own-Only "$type $id bfset" } else { Bf-Keep $type $key $val $d.vals }
     Log "$type $id bfset $key '$($d.vals[$key])' -> '$val'"
     Write-Host ''
     Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
@@ -2446,6 +2457,16 @@ function Times([string]$text, [string]$key) { return [Math]::Max(1, [regex]::Mat
 # language can have its own; without an entry the English word is the only one.
 function Opt([string]$k) { $o = $script:STR['opt']; if ($o -and $o[$k]) { return "(?:$($o[$k]))" }; return "(?:$k)" }
 function Opt-M([string]$text) { return $text -match ('(?i)(^|\s)-' + (Opt 'm') + '(\s|$)') }
+# -drone: this drone only, the type's profile stays as it is. Taken out of the line before the line
+# is read, so it may stand anywhere outside "quotes".
+$script:droneOnly = $false
+function Take-Own([string]$line) {
+    $script:droneOnly = $false
+    $found = @([regex]::Matches($line, '(?i)"[^"]*"?|\u00AB[^\u00BB]*\u00BB?|(?<own>(?<=^|\s)-' + (Opt 'drone') + '(?=\s|$))') | Where-Object { $_.Groups['own'].Success })
+    [array]::Reverse($found)
+    foreach ($m in $found) { $line = $line.Remove($m.Index, $m.Length); $script:droneOnly = $true }
+    return $line
+}
 # ---------------------------------------------------------------- several commands on one line
 #   a && b   settings only: the drone is read once, every change is worked out on that reading (each
 #            command sees the ones before it), written and saved once, read back once. All or
@@ -2556,7 +2577,11 @@ function Dispatch([string]$line) {
 #   bind     a bind that reads the drone;   edit  a full-screen editor
 #   other    reads, spins the motors, removes, restores
 #   bad      a known command that is not complete;   unknown
-function Go([string]$kind, [scriptblock]$do) { if ($script:asking) { $script:kind = $kind } else { & $do } }
+# -OneDrone marks the commands that know -drone; with any other one it is refused, not ignored.
+function Go([string]$kind, [scriptblock]$do, [switch]$OneDrone) {
+    if ($script:droneOnly -and -not $OneDrone -and $kind -notin 'bad', 'unknown') { $kind = 'bad'; $do = { Usage (T 'n_dwhat') } }
+    if ($script:asking) { $script:kind = $kind } else { & $do }
+}
 function Route([string]$line, [string]$low) {
     # an empty screen with the prompt on its first line, as cls does; the bound drone stays bound
     if ($low -match $script:STR['rx_clear']) { Go 'other' { if ($fancy) { Clear-Host } }; return }
@@ -2570,7 +2595,7 @@ function Route([string]$line, [string]$low) {
     }
     elseif ($low -match $script:STR['rx_bfset']) {
         $rest = $line.Trim().Substring($Matches[0].Length)
-        if ($rest -match '=\s*\S') { Go 'set' { Do-Bfset $rest } } else { Go 'other' { Do-Bfset $rest } }   # only looks a name up
+        if ($rest -match '=\s*\S') { Go 'set' { Do-Bfset $rest } -OneDrone:($rest -notmatch ('(?i)\s-' + (Opt 'p') + '\s')) } else { Go 'other' { Do-Bfset $rest } }   # only looks a name up
     }
     elseif ($low -match $script:STR['rx_fix']) {
         $rest = $line.Trim().Substring($Matches[0].Length)
@@ -2578,33 +2603,33 @@ function Route([string]$line, [string]$low) {
         if ($rest -match '^\s*\w+\s*=') { Go 'bad' { Usage (T 'n_usebfset' $rest.Trim()) } }
         elseif ($rest -match ('(?i)^\s*-' + (Opt 'p') + '\s+("([^"]+)"|(\S+))\s*(.*)$')) { Go 'set' { Do-ProfileTune "$($Matches[2])$($Matches[3])" $Matches[4] } }
         elseif ($rest.ToLower() -match $script:STR['rx_liftoff']) { Go 'set' { Do-Liftoff $rest.Substring($Matches[0].Length) } }
-        elseif ($rest.ToLower() -match $script:STR['rx_name']) { Go 'set' { Do-Name $rest.Substring($Matches[0].Length) } }
-        elseif ($rest.ToLower() -match $script:STR['rx_sticks']) { Go 'set' { Do-Sticks $rest.ToLower().Substring($Matches[0].Length) } }
-        elseif ($rest.ToLower() -match $script:STR['rx_ctl'] -and (Opt-M $rest)) { Go 'edit' { Do-Edit } }
-        elseif ($rest.ToLower() -match $script:STR['rx_setthr'] -and (Opt-M $rest)) { Go 'edit' { Do-ThrEdit } }
-        elseif ($rest.ToLower() -match $script:STR['rx_horizon']) { Go 'set' { Do-Horizon $rest.ToLower().Substring($Matches[0].Length) } }
-        elseif ($rest.ToLower() -match "$($script:STR['rx_ctl'])|$($script:STR['rx_setthr'])") { Go 'set' { Do-Fix $rest } }
+        elseif ($rest.ToLower() -match $script:STR['rx_name']) { Go 'set' { Do-Name $rest.Substring($Matches[0].Length) } -OneDrone }
+        elseif ($rest.ToLower() -match $script:STR['rx_sticks']) { Go 'set' { Do-Sticks $rest.ToLower().Substring($Matches[0].Length) } -OneDrone }
+        elseif ($rest.ToLower() -match $script:STR['rx_ctl'] -and (Opt-M $rest)) { Go 'edit' { Do-Edit } -OneDrone }
+        elseif ($rest.ToLower() -match $script:STR['rx_setthr'] -and (Opt-M $rest)) { Go 'edit' { Do-ThrEdit } -OneDrone }
+        elseif ($rest.ToLower() -match $script:STR['rx_horizon']) { Go 'set' { Do-Horizon $rest.ToLower().Substring($Matches[0].Length) } -OneDrone }
+        elseif ($rest.ToLower() -match "$($script:STR['rx_ctl'])|$($script:STR['rx_setthr'])") { Go 'set' { Do-Fix $rest } -OneDrone }
         else { Go 'bad' { Do-Fix $rest } }
     }
     elseif ($low -notmatch $script:STR['rx_status'] -and $low -notmatch $script:STR['rx_remove'] -and ($pm = [regex]::Match($line, '(?i)(^|\s)-' + (Opt 'p') + '\s+("([^"]+)"|([^-\s]\S*))')).Success) {
         # tuning words with -p NAME anywhere ("yaw more -p NAME"): the saved profile, as set -p NAME
         Go 'set' { Do-ProfileTune "$($pm.Groups[3].Value)$($pm.Groups[4].Value)" $line.Remove($pm.Index, $pm.Length).Trim() }
     }
-    elseif ($low -match $script:STR['rx_fix_short']) { Go 'set' { Do-Fix $line } }   # the bare word, without "set"
+    elseif ($low -match $script:STR['rx_fix_short']) { Go 'set' { Do-Fix $line } -OneDrone }   # the bare word, without "set"
     elseif ($low -match $script:STR['rx_pid']) {
         # checked before the axis words, so "pid softer" is never read as an axis command
         $rest = $low.Substring($Matches[0].Length)
-        if (Opt-M $rest) { Go 'edit' { Do-PidEdit } }
-        elseif ($rest -match $script:STR['rx_stiffer']) { Go 'set' { Do-Stiff (Times $rest 'rx_stiffer') } }
-        elseif ($rest -match $script:STR['rx_softer']) { Go 'set' { Do-Stiff (-(Times $rest 'rx_softer')) } }
+        if (Opt-M $rest) { Go 'edit' { Do-PidEdit } -OneDrone }
+        elseif ($rest -match $script:STR['rx_stiffer']) { Go 'set' { Do-Stiff (Times $rest 'rx_stiffer') } -OneDrone }
+        elseif ($rest -match $script:STR['rx_softer']) { Go 'set' { Do-Stiff (-(Times $rest 'rx_softer')) } -OneDrone }
         else { Go 'bad' { Usage (T 'n_pidwhat') } }
     }
     elseif ($low -match $script:STR['rx_thr']) {
         # its own words too, and also ahead of the axis words
         $rest = $low.Substring($Matches[0].Length)
-        if (Opt-M $rest) { Go 'edit' { Do-ThrEdit } }
-        elseif ($rest -match $script:STR['rx_thr_softer']) { Go 'set' { Do-Throttle 1 (Times $rest 'rx_thr_softer') } }
-        elseif ($rest -match $script:STR['rx_thr_sharper']) { Go 'set' { Do-Throttle -1 (Times $rest 'rx_thr_sharper') } }
+        if (Opt-M $rest) { Go 'edit' { Do-ThrEdit } -OneDrone }
+        elseif ($rest -match $script:STR['rx_thr_softer']) { Go 'set' { Do-Throttle 1 (Times $rest 'rx_thr_softer') } -OneDrone }
+        elseif ($rest -match $script:STR['rx_thr_sharper']) { Go 'set' { Do-Throttle -1 (Times $rest 'rx_thr_sharper') } -OneDrone }
         else { Go 'bad' { Usage (T 'n_thrwhat') } }
     }
     elseif ($low -match $script:STR['rx_help']) { Go 'other' { Help } }
@@ -2626,8 +2651,8 @@ function Route([string]$line, [string]$low) {
         $dir = 0; $times = 1
         if ($low -match $script:STR['rx_more']) { $dir = 1; $times = Times $low 'rx_more' } elseif ($low -match $script:STR['rx_less']) { $dir = -1; $times = Times $low 'rx_less' }
 
-        if ($axes.Count -and (Opt-M $low)) { Go 'edit' { Do-Edit $axes } }
-        elseif ($axes.Count -and $dir) { Go 'set' { Do-Tune $axes $dir $times } }
+        if ($axes.Count -and (Opt-M $low)) { Go 'edit' { Do-Edit $axes } -OneDrone }
+        elseif ($axes.Count -and $dir) { Go 'set' { Do-Tune $axes $dir $times } -OneDrone }
 
         elseif ($low -match $script:STR['rx_motor']) {
             $q = $low -match ('(?i)(^|\s)-' + (Opt 'q') + '(\s|$)')
@@ -2638,6 +2663,7 @@ function Route([string]$line, [string]$low) {
     }
 }
 function Kind-Of([string]$line) {
+    $line = Take-Own $line
     $low = $line.ToLower().Trim()
     if (-not $low) { return 'empty' }
     if ($low -match $script:STR['rx_exit']) { return 'exit' }
@@ -2646,6 +2672,7 @@ function Kind-Of([string]$line) {
     return $script:kind
 }
 function Dispatch-One([string]$line) {
+    $line = Take-Own $line
     $low = $line.ToLower().Trim()
     try {
         if (-not $low) { return }

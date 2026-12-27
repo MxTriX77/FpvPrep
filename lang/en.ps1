@@ -243,6 +243,8 @@
     ed_bad = '{0}: must be {1} to {2}'
     ed_bad_full = '{0}: must be above near centre'
     ok_drone_only = 'written to this drone only.'
+    n_own = 'this drone only, the profile stays as it is'
+    n_dwhat = '-drone is for this drone only: with yaw / pitch / roll, throttle, pid, set sticks, set horizon, bfset. not with -p'
 
     # ---- throttle softer / throttle sharper
     rx_thr = '^(throttle|thr)(\s+|$)'
@@ -327,17 +329,17 @@
         @(),
         @('set rates [ -m ]', 'write the profile''s rates, PID level and OSD choices; -m: type the rates by hand'),
         @('set throttle [ -m ]', 'write the profile''s throttle curve, or the standard one; -m: type it by hand'),
-        @('set sticks [ on / off ]', 'stick pictures on the OSD'),
-        @('set horizon [ on / off ]', 'horizon line on the OSD'),
+        @('set sticks [ on / off ] [ -drone ]', 'stick pictures on the OSD'),
+        @('set horizon [ on / off ] [ -drone ]', 'horizon line on the OSD'),
         @('set name NAME', 'change the name shown on the OSD'),
-        @('bfset [ WORD / SETTING=VALUE ] [ -p NAME ]', 'any Betaflight setting for flight, OSD or names: look it up by a word, or write it'),
+        @('bfset [ WORD / SETTING=VALUE ] [ -drone / -p NAME ]', 'any Betaflight setting for flight, OSD or names: look it up by a word, or write it'),
         @('set liftoff N [ -p NAME ]', 'after a flight, the OSD throttle at lift-off; outside 30-50 the type gets a curve fitted to it'),
         @(),
-        @('yaw / pitch / roll  [ more / less / -m ] [ -p NAME ]', 'rates; -m: type them by hand'),
-        @('throttle [ softer / stiffer / -m ] [ -p NAME ]', 'throttle curve; -m: type it by hand'),
-        @('pid [ stiffer / softer / -m ] [ -p NAME ]', 'roll and pitch PID, 10% a step; -m: type them by hand. risky'),
+        @('yaw / pitch / roll  [ more / less / -m ] [ -drone / -p NAME ]', 'rates; -m: type them by hand'),
+        @('throttle [ softer / stiffer / -m ] [ -drone / -p NAME ]', 'throttle curve; -m: type it by hand'),
+        @('pid [ stiffer / softer / -m ] [ -drone / -p NAME ]', 'roll and pitch PID, 10% a step; -m: type them by hand. risky'),
         @('say the word again for a bigger step:  yaw more more'),
-        @('-p NAME: change the saved profile instead, no drone needed'),
+        @('-drone: this drone only, the profile stays;  -p NAME: the saved profile only, no drone needed'),
         @('A && B: settings only, all written in one save;  A | B: one after the other'),
         @(),
         @('rm NAME', 'remove a saved profile'),
@@ -351,6 +353,6 @@
         fix_ctl = 'set rates'; fix_all = 'set rates throttle'; set_thr = 'set throttle'; set_thr_edit = 'set throttle -m'; old_ctl = 'set controls'; old_snd = 'set sound off'; old_snd_short = 'sound off'; old_radio = 'radio'; old_fix = 'fix controls'; set_name = 'set name'; sticks_on = 'set sticks on'; sticks_off = 'set sticks off'; sticks = 'set sticks'
         yaw_more = 'yaw more'; roll_more = 'roll more'; roll_less = 'roll less'; pr_less = 'pitch roll less'
         motors = 'motors'; motors_full = 'motors -3'; motors_quiet = 'motors -q'
-        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; clear = 'clear'; info = 'info'; opt_info = '-info'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; bfset = 'bfset'; set_raw = 'set'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
+        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; clear = 'clear'; info = 'info'; opt_info = '-info'; opt_drone = '-drone'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; bfset = 'bfset'; set_raw = 'set'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
     }
 }
