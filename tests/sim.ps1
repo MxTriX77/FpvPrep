@@ -1127,9 +1127,9 @@ Check 'newer firmware: throttle softer -drone steps on from what the drone holds
 
 # ---------------------------------------------------------------- an answer that comes back in part
 # $halves: how the next answers are cut, one per visit; the last one marked ! goes on for ever
-$script:halves = @(); ${function:Whole-BF} = ${function:Run-BF}; function Busy([int]$ms) { $script:waits += $ms }
+$script:halves = @(); $script:lose = $false; ${function:Whole-BF} = ${function:Run-BF}; function Busy([int]$ms) { $script:waits += $ms }
 function Run-BF([string[]]$commands, [bool]$save) {
-    $o = Whole-BF $commands $save; $how = ''
+    $o = Whole-BF $commands ($save -and -not $script:lose); $how = ''
     if (-not $save -and $script:halves.Count) { $how = $script:halves[0]; if ($how -notlike '*!') { $script:halves = @($script:halves | Select-Object -Skip 1) } }
     switch ($how.TrimEnd('!')) {
         'nodump' { return $o.Substring(0, $o.IndexOf("`n# dump")) + "`n# " }   # as on 2026-10-15: the first half whole, its prompt, then nothing
@@ -1168,6 +1168,84 @@ Check 'one that never comes whole is not confirmed: said so, and the profile sta
 New-Half-Drone 'a1f00000' @('nodump'); $before = $script:saves; $o = Line "$($C.fix_ctl) && $($C.yaw_more)"
 Check 'a && line reads again too, and is still one save' ($script:runs -eq 4 -and $script:saves -eq $before + 1 -and (Val 'yaw_srate') -eq '19' -and (Val 'osd_stick_overlay_left_pos') -eq '14567')
 Check 'the end is known on a real board''s line ends, and the word save elsewhere is not it' ((Whole-Answer "diff all`r`n# save configuration`r`nsave`r`n# dump`r`nrateprofile 0`r`n`r`n# rateprofile 0`r`nset thr_mid = 50`r`n`r`n# ") -and -not (Whole-Answer "diff all`r`n# save configuration`r`n# dump`r`nrateprofile 0`r`nset thr_mid = 50`r`n`r`n# "))
+
+# ---------------------------------------------------------------- undo
+Set-Content (Join-Path $data 'presets\UND.txt') -Encoding utf8 -Value @('# rates, a curve and the OSD choices', '# stiffness: 1', '# sticks: off', '# sound: off', '# liftoff: 40', 'set roll_rc_rate = 5', 'set roll_srate = 25', 'set yaw_rc_rate = 8', 'set yaw_srate = 15', 'set thr_mid = 97', 'set thr_expo = 55')
+Set-Content (Join-Path $data 'presets\UNE.txt') -Encoding utf8 -Value @('# another type', 'set roll_rc_rate = 5', 'set roll_srate = 18')
+$und = Profile-Bytes
+function Und-Files { $p = Profile-Bytes; return (($p.Keys | Sort-Object | ForEach-Object { "$_$($p[$_])" }) -join '|') }
+function Und-Drone { return (Fc-Text) -replace ' beeps=\w+$' }   # undo leaves the beeps alone
+function New-Undo-Drone([string]$type = 'UND', [switch]$Newer, [string]$id = 'b2e00000') {
+    foreach ($f in [IO.Directory]::GetFiles($presets, '*.txt')) { if (-not $und.Contains([IO.Path]::GetFileName($f))) { [IO.File]::Delete($f) } }
+    foreach ($f in $und.Keys) { [IO.File]::WriteAllBytes((Join-Path $presets $f), [Convert]::FromBase64String($und[$f].Substring(1))) }
+    $script:cur = $null; $script:undo = $null; $script:halves = @(); $script:typed = @{}
+    if ($Newer) { $script:fc = New-Newer "${id}0222233334444" 'UND20' } else { $script:fc = New-FC "${id}0222233334444" 'UND20' }
+    if ($type) { $o = Line "$($C.bind) $type" }
+    $script:fc.rates.roll_srate = '19'; $script:fc.profile.p_pitch = '77'; $script:fc.master.craft_name = 'UND 7'   # tuned since: restore has work
+    $script:runs = 0; $script:sent = @($script:sent) }
+$C.undo_one = @($C.fix_ctl, $C.set_thr, $C.fix_all, "$($C.set_name) Owl", $C.sticks_on, $C.hor_on, $C.yaw_more, $C.roll_less, $C.pr_less, (Again $C.yaw_more 3), $C.thr_softer, $C.thr_sharper, $C.pid_stiffer, $C.pid_softer, $C.restore,
+    "$($C.bfset) tpa_rate=50", "$($C.bfset) p_roll=50", "$($C.bfset) pilot_name=Kite", "$($C.liftoff) 20", $C.edit, $C.pid_edit, $C.thr_edit, $C.yaw_edit, "$($C.yaw_more) $OD", "$($C.pid_stiffer) $OD", "$($C.thr_softer) $OD", "$($C.bfset) deadband=9 $OD",
+    "$($C.roll_more) $popt UNE", "$($C.pid_stiffer) $popt UND", "$($C.thr_softer) $popt UND", "$($C.liftoff) 60 $popt UND", "$($C.bfset) tpa_rate=40 $popt UNE", "$($C.rem) UNE",
+    "$($C.fix_ctl) && $($C.yaw_more) && $($C.thr_softer) && $($C.sticks_on)", "$($C.bind) UNE && $($C.fix_all) && $($C.roll_more)", "$($C.yaw_more) $popt UND && $($C.roll_more) $popt UNE")
+foreach ($way in @{ name = 'on Betaflight 4.5'; type = 'UND' }, @{ name = 'on 2026.6'; type = 'UND'; newer = $true }, @{ name = 'for a type with no profile yet'; type = 'UNF' }) {
+    $miss = @(); $idle = @(); $n = 0
+    foreach ($l in $C.undo_one) {
+        New-Undo-Drone $way.type -Newer:([bool]$way.newer); $script:typed = @{ roll_srate = '300'; yaw_srate = '310'; p_roll = '44'; thr_expo = '33' }; $script:toProfile = $true
+        $d0 = Und-Drone; $f0 = Und-Files; $o = Line $l @('y')
+        $moved = (Und-Drone) -ne $d0 -or (Und-Files) -cne $f0; if (-not $moved) { $idle += $l; continue }
+        $n++; $o = Line $C.undo
+        if ((Und-Drone) -cne $d0 -or (Und-Files) -cne $f0 -or -not $o.Contains((T 'b_undone' '@' '').Split('@')[1].Substring(0, 12)) -or $null -ne $script:undo) { $miss += $l }
+    }
+    Check "undo $($way.name): after each of $n commands the drone and every profile are exactly as before ($($miss -join ' ; '))" (-not $miss.Count -and $n -ge 30)
+    if ($Show) { Write-Host "    changed nothing here: $($idle -join ' ; ')" }
+}
+New-Undo-Drone; $script:typed = @{}; $o = Line $C.undo
+Check 'undo with nothing changed says so and leaves the drone alone' ((Has $o 'n_noundo') -and $script:runs -eq 0)
+$o = Line $C.yaw_more; $d1 = Und-Drone; $f1 = Und-Files; $o = Line $C.roll_more; $o = Line $C.status; $script:runs = 0; $o = Line $C.undo
+Check 'undo takes back the last change only, whatever was only looked at since' ((Und-Drone) -eq $d1 -and (Und-Files) -ceq $f1 -and $script:runs -eq 3 -and $o.Contains($C.roll_more))
+Check 'it shows what goes back to what' ($o.Contains('220') -and $o.Contains('190') -and $o.Contains((T 'ok_undofile' 'UND')))
+$script:runs = 0; $o = Line $C.undo
+Check 'a second undo has nothing left: one step' ((Has $o 'n_noundo') -and (Und-Drone) -eq $d1 -and $script:runs -eq 0)
+$miss = @(); foreach ($l in "$($C.bfset) tpa_rate=500", $C.pid_stiffer, "$($C.roll_more) && $($C.bfset) tpa_rate=500", "$($C.bfset) yaw_srate=19", $C.unknown, $C.motors, "$($C.bind) UND", "$($C.bind_new) UNG") {
+    New-Undo-Drone; $d0 = Und-Drone; $o = Line $C.yaw_more; $o = Line $l @('n'); $o = Line $C.undo; if ((Und-Drone) -ne $d0 -or (Preset 'UND') -notmatch 'yaw_srate = 15') { $miss += $l } }
+Check "a command that was refused, declined or changed nothing does not take its place ($($miss -join ' ; '))" (-not $miss.Count)
+New-Undo-Drone; $o = Line $C.yaw_more; $script:lose = $true; $o = Line $C.roll_more; $script:lose = $false; $said = Has $o 'b_problems'; $o = Line $C.undo
+Check 'nor does a write the drone did not keep' ($said -and (Val 'yaw_srate') -eq '15' -and (Preset 'UND') -match 'yaw_srate = 15')
+New-Undo-Drone; $o = Line "$($C.bind_new) UNG"
+Check 'and a profile made by bind -n is not taken away' (Test-Path (Join-Path $presets 'UNG.txt'))
+New-Undo-Drone; $o = Line "$($C.bind_new) UNG"; $g = Preset 'UNG'; New-Undo-Drone; $o = Line "$($C.bind_new) UNG && $($C.yaw_more)"; $g1 = Preset 'UNG'; $o = Line $C.undo
+Check 'a change made in one line with bind -n goes back to the new profile, not to none' ($g1 -cne $g -and (Preset 'UNG') -ceq $g -and (Val 'yaw_srate') -eq '15')
+New-Undo-Drone; $o = Line $C.yaw_more; $f1 = Und-Files; $mine = $script:fc; $script:fc = New-FC 'b2e000009999888877776666' 'TWIN'; $o = Line "$($C.bind) UND"; $script:runs = 0; $o = Line $C.undo
+Check 'another drone bound, even one with the same short id: refused before it is touched' ($o.Contains((T 'f_undodrone' 'b2e00000')) -and $script:runs -eq 0 -and (Und-Files) -ceq $f1)
+$script:fc = $mine; $o = Line "$($C.bind) UND"; $o = Line $C.undo
+Check 'back on the right drone it still works' ((Val 'yaw_srate') -eq '15' -and (Preset 'UND') -match 'yaw_srate = 15')
+New-Undo-Drone; $o = Line $C.yaw_more; $f1 = Und-Files; $mine = $script:fc; $script:fc = New-FC 'c3e000009999888877776666' 'OTHER'; $before = $script:saves; $o = Line $C.undo
+Check 'another drone on the cable: refused, nothing written, the profile stays' ($o.Contains((T 'f_otherdrone' 'c3e00000' 'b2e00000')) -and $script:saves -eq $before -and (Und-Files) -ceq $f1)
+$script:fc = $mine; $script:swapTo = New-FC 'c3e000009999888877776666' 'OTHER'; $script:swapIn = 1; $o = Line $C.undo
+Check 'the cable moved between reading and writing: nothing written to the other drone, and undo can be typed again' ($script:saves -eq $before -and (Und-Files) -ceq $f1 -and $script:undo)
+$script:fc = $mine; $o = Line $C.undo
+Check 'typed again on the right one it goes back' ((Val 'yaw_srate') -eq '15' -and (Preset 'UND') -match 'yaw_srate = 15')
+New-Undo-Drone; $d0 = Und-Drone; $f0 = Und-Files; $script:halves = @('', 'nodump!'); $o = Line $C.yaw_more; $was = Val 'yaw_srate'; $said = Has $o 'b_problems'; $script:halves = @(); $o = Line $C.undo
+Check 'a write that was not confirmed is taken back too' ($said -and $was -eq '19' -and (Und-Drone) -eq $d0 -and (Und-Files) -ceq $f0)
+New-Undo-Drone; $d0 = Und-Drone; $f0 = Und-Files; $o = Line $C.yaw_more; $f1 = Und-Files; $script:halves = @('', 'nodump!'); $o = Line $C.undo; $f2 = Und-Files; $said = Has $o 'b_problems'; $script:halves = @(); $o2 = Line $C.undo
+Check 'an undo that is not confirmed says so and keeps the profile; the next one finishes it' ($said -and $f2 -ceq $f1 -and (Und-Drone) -eq $d0 -and (Und-Files) -ceq $f0 -and $null -eq $script:undo)
+New-Undo-Drone; $o = Line $C.yaw_more; Add-Content (Join-Path $presets 'UND.txt') '# by hand' -Encoding utf8; $d1 = Und-Drone; $f1 = Und-Files; $script:runs = 0; $o = Line $C.undo
+Check 'a profile something else has changed since is not overwritten, and the drone is left too' ($o.Contains((T 'f_undofile' 'UND')) -and (Und-Files) -ceq $f1 -and (Und-Drone) -eq $d1 -and $script:runs -eq 0)
+New-Undo-Drone; $script:cur = $null; $f0 = Und-Files; $o = Line "$($C.roll_more) $popt UND"; $script:runs = 0; $o = Line $C.undo
+Check 'a change to a saved profile only is undone with no bind and no drone' ((Und-Files) -ceq $f0 -and $script:runs -eq 0 -and $o.Contains('-> 50 / 250') -and $null -eq $script:undo)
+New-Undo-Drone; $o = Line "$($C.pid_stiffer) $popt UND" @('y'); $o = Line $C.undo; $o2 = Line "$($C.liftoff) 60 $popt UND"; $o2 = Line $C.undo
+Check 'a PID level and a lift-off number kept in the profile only: it shows them going back' ($o.Contains('+2 -> +1') -and $o2.Contains("-> $(T 'v_power' '40')"))
+New-Undo-Drone; $d0 = Und-Drone; $o = Line "$($C.yaw_more) | $($C.roll_more) | $($C.undo) | $($C.status)"
+Check 'in a line joined with | it takes back the command before it' ((Val 'yaw_srate') -eq '19' -and (Val 'roll_srate') -eq '19' -and $o.Contains((T 'r_undo' $C.roll_more)))
+$before = $script:saves; $o = Line "$($C.yaw_more) && $($C.undo)"; $o2 = Line "$($C.undo) $OD"
+Check 'with && or -drone it is refused before anything runs' ((Has $o 'n_linenot') -and (Has $o2 'n_dwhat') -and $script:saves -eq $before)
+New-Undo-Drone; $script:fc.beeps = $true; $o = Line $C.fix_ctl; $o = Line $C.undo
+Check 'the beeps stay as set rates left them, and it says so' (-not $script:fc.beeps -and (Has $o 'n_undobeeps'))
+New-Undo-Drone; $o = Line $C.pid_stiffer @('y'); $p1 = Val 'p_roll'; $o = Line $C.undo; $o = Line $C.pid_stiffer @('y')
+Check 'the same command after undo gives the same result' ((Val 'p_roll') -eq $p1)
+New-Undo-Drone; $o = Line "$($C.set_name) und 7"; $was = Val 'craft_name'; $o = Line $C.undo
+Check 'a name changed only in upper and lower case goes back too' ($was -ceq 'und 7' -and (Val 'craft_name') -ceq 'UND 7')
+$C.Remove('undo_one')
 $script:halves = @(); ${function:Run-BF} = ${function:Whole-BF}; function Busy([int]$ms) { }
 
 # ---------------------------------------------------------------- the safety limit

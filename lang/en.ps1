@@ -21,6 +21,7 @@
     rx_info = '^(info)$'
     rx_diff = '(^|\s)-?-?(diff|d)(\s|$)'
     rx_restore = '^(restore)$'
+    rx_undo = '^(undo)$'
     rx_remove = '^(rm|rem|remove|del|delete)(\s+|$)'
     rx_exit   = '^(exit|quit|q)$'
     rx_motor  = 'motor'
@@ -318,6 +319,15 @@
     n_removed_copy = 'a copy is kept: quads\{0}'
     b_removed = '{0}  //  PROFILE REMOVED  //  {1}'
     n_restore_same = 'nothing to restore: the drone is as it arrived.'
+    # ---- undo
+    r_undo = 'UNDO  //  {0}'
+    n_noundo = 'nothing to undo: nothing was changed in this window, or it is already undone.'
+    f_undodrone = 'the last change was made on another drone ({0}). bind that one first.'
+    f_undofile = 'something else has changed the profile {0} since. nothing was undone.'
+    ok_undofile = 'the profile {0} is as it was before.'
+    ok_undogone = 'the profile {0} did not exist before and is gone again.'
+    n_undobeeps = 'the beeps stay as they are.'
+    b_undone = '{0}  //  UNDONE  //  {1}'
     b_restored = '{0}  //  RESTORED  //  {1}'
     s_readonly = 'reading config (nothing is changed)'
     kv_rates = '{0}, centre / full stick'; kv_ratefmt = 'rates format'
@@ -346,6 +356,7 @@
         @('A && B: settings only, all written in one save;  A | B: one after the other'),
         @(),
         @('rm NAME', 'remove a saved profile'),
+        @('undo', 'take back the last change, drone and profile'),
         @('restore', 'put the drone back as it arrived'),
         @('clear', 'clear the screen'),
         @('help / exit', '')
@@ -356,6 +367,6 @@
         fix_ctl = 'set rates'; fix_all = 'set rates throttle'; set_thr = 'set throttle'; set_thr_edit = 'set throttle -m'; old_ctl = 'set controls'; old_snd = 'set sound off'; old_snd_short = 'sound off'; old_radio = 'radio'; old_fix = 'fix controls'; set_name = 'set name'; sticks_on = 'set sticks on'; sticks_off = 'set sticks off'; sticks = 'set sticks'
         yaw_more = 'yaw more'; roll_more = 'roll more'; roll_less = 'roll less'; pr_less = 'pitch roll less'
         motors = 'motors'; motors_full = 'motors -3'; motors_quiet = 'motors -q'
-        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; clear = 'clear'; info = 'info'; opt_info = '-info'; opt_drone = '-drone'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; bfset = 'bfset'; set_raw = 'set'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
+        fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; clear = 'clear'; info = 'info'; opt_info = '-info'; opt_drone = '-drone'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; undo = 'undo'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; bfset = 'bfset'; set_raw = 'set'; odd_name = 'heavy'; help = 'help'; exit = 'exit'
     }
 }

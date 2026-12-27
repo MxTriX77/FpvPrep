@@ -46,10 +46,10 @@ $LIT = [string][char]0x2593; $SHD = [string][char]0x2591; $BLK = [string][char]0
 $TEE = [string][char]0x251C + [string][char]0x2500
 $IND = ' ' * 5       # sub-lines sit under the step text
 $script:pending = $false; $script:col = 62; $script:frame = 0
-# The version, raised with every published change: the middle number for new or changed
-# commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
-# became a session). History in the README.
-$VERSION = '2.17.1'
+# The version, raised with every published change: the last number for each step (a fix, a new or
+# changed command), the middle one for a bigger round of work, the first when the way of working
+# changes (2.0: bind became a session). History in the README.
+$VERSION = '2.17.2'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:boundId = ''      # its whole chip id
 # several commands on one line: $batch while a && group runs; $bad: the command just run failed or was
@@ -357,6 +357,7 @@ function Read-Drone([switch]$AfterReboot, [switch]$Health) {
         mixer = $(if ($diff -match '(?m)^\s*mixer (\w+)') { $Matches[1] } else { 'QUADX' })
     }
     if ($script:batch -and -not $script:batch.flush) { $script:batch.real = $d }
+    $script:lastRead = $d
     return $d
 }
 
@@ -463,6 +464,9 @@ function Write-And-Verify([string]$name, [string]$id, $set, [string[]]$more) {
         return $true
     }
     $cmds = @($set.Keys | ForEach-Object { "set $_ = $($set[$_])" }) + @($more)
+    # for undo, noted before the write: one that is not confirmed can be taken back too
+    $old = [ordered]@{}; foreach ($k in $set.Keys) { $v = $script:lastRead.vals[$k]; if ($null -ne $v -and "$v" -cne "$($set[$k])") { $old[$k] = "$v" } }
+    $script:wrote = @{ id = $id; full = $script:boundId; old = $old; beeps = [bool]($more -match '^beeper') }
     Step (T 's_write')
     # the cable may have moved to another drone since the reading: bf.ps1 checks the id before it
     # writes, and the reading back is taken only from the same drone. A && group is all or nothing:
@@ -474,13 +478,15 @@ function Write-And-Verify([string]$name, [string]$id, $set, [string[]]$more) {
         # only the refused lines, which bf.ps1 lists at the end, and what the drone says it allows
         $said = @(Lines $out); $at = 0; for ($i = 0; $i -lt $said.Count; $i++) { if ($said[$i] -match 'REJECTED') { $at = $i } }
         @($said[$at..($said.Count - 1)] | Where-Object { $_ -match '^(set|beeper|beacon) ' }) + @($said | Where-Object { $_ -match '^(Allowed|String length)' }) | Select-Object -Unique | Select-Object -First 6 | ForEach-Object { Item $_ }
-        if ($script:batch) { Note (T 'n_batchnone') }
+        # refused lines changed nothing; of a group none was saved
+        if ($script:batch) { Note (T 'n_batchnone'); $old.Clear() } else { foreach ($l in $said[$at..($said.Count - 1)]) { if ($l -match '^set (\w+) = ') { $old.Remove($Matches[1]) } } }
         Log "$name $id REJECTED"; return $false
     }
     Step (T 's_verify')
     $after = Read-Drone -AfterReboot
     if ($after.id -and $after.id -ne $id) { Fail (T 'f_otherdrone' $after.id $id); return $false }
     Set-Content (Join-Path $quads "$(Get-Date -Format 'yyyy-MM-dd')_${name}_${id}_after.txt") $after.diff -Encoding utf8
+    foreach ($k in @($old.Keys)) { if ("$($after.vals[$k])" -ceq $old[$k]) { $old.Remove($k) } }
     $missing = @($set.Keys | Where-Object { "$($after.vals[$_])" -ne "$($set[$_])" })
     if ($missing.Count) { Fail (T 'f_missing' $missing.Count); $missing | ForEach-Object { Item (T 'i_missing' $_ $set[$_] $after.vals[$_]) }; return $false }
     if ($set.Count) { Ok (T 'ok_confirmed' $set.Count) }
@@ -874,6 +880,7 @@ function Do-Bind([string]$rest, [switch]$New, [switch]$Info) {
     if ($New) {
         if (Test-Path (Join-Path $presets "$NAME.txt")) { Fail (T 'f_haveprofile' $NAME); return }
         Save-Preset $NAME ([ordered]@{})
+        Undo-Mark   # a profile made here is part of the bind, not a change to take back
         Ok (T 'ok_newprofile' $NAME)
     }
     if (-not (Acquire)) { return }
@@ -2433,6 +2440,93 @@ function Do-Restore {
     Write-Host ''
     Bar (T 'b_restored' $who (Took $clock)) 'Green'
 }
+# ---------------------------------------------------------------- undo
+# One step back: the last change made in this window, on the drone and in the profiles, returns to the
+# exact values from before it (user, 2026-12-27). Nothing is worked out: throttle stiffer does not
+# always lead back to where softer started. What it needs is noted while a command runs: the values
+# it overwrote on the drone (Write-And-Verify) and the profiles as they were (Run-Unit).
+$script:undo = $null                          # the last change: @{ typed; drone = @{ id; full; old; beeps }; files }
+$script:wrote = $null; $script:kept = @{}     # the command now running: what it overwrote, and the profiles before it
+# Every profile byte for byte, by file name
+function Profile-Bytes {
+    $h = @{}
+    if (Test-Path $presets) { foreach ($f in [IO.Directory]::GetFiles($presets, '*.txt')) { $h[[IO.Path]::GetFileName($f)] = '=' + [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)) } }
+    return $h
+}
+function Undo-Mark { $script:wrote = $null; $script:kept = Profile-Bytes }
+# Runs one command, or one && group, and remembers it if it changed anything
+function Run-Unit([string[]]$parts) {
+    Undo-Mark
+    if ($parts.Count -gt 1) { Run-Batch $parts } else { Dispatch-One $parts[0] }
+    $now = Profile-Bytes; $files = @()
+    foreach ($f in @(@($script:kept.Keys) + @($now.Keys) | Sort-Object -Unique)) {
+        if ("$($script:kept[$f])" -cne "$($now[$f])") { $files += @{ file = $f; name = [IO.Path]::GetFileNameWithoutExtension($f).ToUpper(); old = "$($script:kept[$f])"; now = "$($now[$f])" } }
+    }
+    $drone = $null; if ($script:wrote -and $script:wrote.old.Count) { $drone = $script:wrote }
+    if ($drone -or $files.Count) { $script:undo = @{ typed = $parts -join ' && '; drone = $drone; files = $files } }
+}
+# The settings in $keys, from what is there now to what was there before
+function Undo-Rows($is, $was, $keys) {
+    $left = @($keys)
+    foreach ($r in (Diff-Rows ($null -ne $is['thr_hover']) ($null -ne $is['d_max_roll']))) {
+        if (-not @($r.keys | Where-Object { $keys -contains $_ }).Count -or @($r.keys | Where-Object { $null -eq $is[$_] -or $null -eq $was[$_] }).Count) { continue }
+        Kv $r.label "$(& $r.show $is $r.keys) -> $(& $r.show $was $r.keys)" 'Yellow'
+        $left = @($left | Where-Object { $r.keys -notcontains $_ })
+        if ($r.keys -contains 'osd_stick_overlay_left_pos') { $left = @($left | Where-Object { $_ -notlike 'osd_stick_overlay_*' }) }
+    }
+    foreach ($k in $left) { $a = $is[$k]; if ($null -eq $a) { $a = '-' }; $b = $was[$k]; if ($null -eq $b) { $b = '-' }; Kv $k "$a -> $b" 'Yellow' }
+}
+function Do-Undo {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $u = $script:undo
+    if (-not $u) { Note (T 'n_noundo'); return }
+    $typed = $u.typed; if ($typed.Length -gt 50) { $typed = $typed.Substring(0, 47) + '...' }
+    Rule (T 'r_undo' $typed)
+    try {
+        # a profile that something else has changed since (another window, an editor) is not overwritten
+        $now = Profile-Bytes
+        foreach ($f in $u.files) { if ("$($now[$f.file])" -cne $f.now) { Fail (T 'f_undofile' $f.name); return } }
+        $who = (@($u.files | ForEach-Object { $_.name }) -join ', ')
+        if ($u.drone) {
+            if (-not (Need-Bind)) { return }
+            if ($u.drone.full -ne $script:boundId) { Fail (T 'f_undodrone' $u.drone.id); return }
+            if (-not (Acquire)) { return }
+            Step (T 's_readdrone')
+            $d = Read-Drone
+            $id = $d.id
+            if (-not $id) { Fail (T 'f_noread'); return }
+            $name = Name-For $id; if (-not $name) { return }
+            $who = "$($name.ToUpper()) $id"
+            Kv (T 'kv_drone') $who
+            $plan = [ordered]@{}; $was = @{}; foreach ($k in $d.vals.Keys) { $was[$k] = $d.vals[$k] }
+            foreach ($k in $u.drone.old.Keys) { if ("$($d.vals[$k])" -cne $u.drone.old[$k]) { $plan[$k] = $u.drone.old[$k]; $was[$k] = $u.drone.old[$k] } }
+            if ($plan.Count) {
+                Undo-Rows $d.vals $was @($plan.Keys)
+                if (-not (Write-And-Verify $name $id $plan @())) {
+                    Log "$name $id undo NOT CONFIRMED"
+                    Write-Host ''; Bar (T 'b_problems') 'Yellow'; return
+                }
+            }
+            if ($u.drone.beeps) { Note (T 'n_undobeeps') }
+        }
+        foreach ($f in $u.files) {
+            $file = Join-Path $presets $f.file; $is = Read-Settings $file; $level = Stiff-Level $f.name; $lift = Mark-Saved $f.name 'liftoff'
+            if ($f.old) { [IO.File]::WriteAllBytes($file, [Convert]::FromBase64String($f.old.Substring(1))) } else { [IO.File]::Delete($file) }
+            if (-not $u.drone -and $f.old -and $f.now) {   # nothing was shown for the drone: show it from the profile
+                $was = Read-Settings $file
+                Undo-Rows $is $was @(@($is.Keys) + @($was.Keys) | Select-Object -Unique | Where-Object { "$($is[$_])" -ne "$($was[$_])" })
+                if ((Stiff-Level $f.name) -ne $level) { Kv (T 'kv_level') "$(Signed $level) -> $(Signed (Stiff-Level $f.name))" 'Yellow' }
+                $back = Mark-Saved $f.name 'liftoff'; if ($back -ne $lift) { Kv (T 'kv_liftoff') "$(T 'v_power' $lift) -> $(if ($back) { T 'v_power' $back } else { '-' })" 'Yellow' }
+            }
+            if ($f.old) { Ok (T 'ok_undofile' $f.name) } else { Ok (T 'ok_undogone' $f.name) }
+        }
+        $script:undo = $null
+        Log "$who undo: $($u.typed)"
+        Write-Host ''
+        Bar (T 'b_undone' $who (Took $clock)) 'Green'
+    }
+    finally { Undo-Mark }   # its own writes are not a change to take back
+}
 # Splits a text into lines of at most $max characters, at spaces.
 function Wrap-Text([string]$s, [int]$max) {
     $out = @(); $cur = ''
@@ -2561,7 +2655,7 @@ function Run-Batch([string[]]$parts) {
 }
 function Dispatch([string]$line) {
     $stages = Split-Line $line
-    if ($stages.Count -eq 1 -and $stages[0].Count -eq 1) { Dispatch-One $line; return }
+    if ($stages.Count -eq 1 -and $stages[0].Count -eq 1) { Run-Unit @($line); return }
     # the whole line is checked before any of it runs
     $why = ''
     foreach ($st in $stages) {
@@ -2578,7 +2672,7 @@ function Dispatch([string]$line) {
     $script:settle = $false; $rest = @($stages | ForEach-Object { $_ -join ' && ' })
     for ($s = 0; $s -lt $stages.Count; $s++) {
         $script:bad = $false; $script:talked = $false
-        if ($stages[$s].Count -gt 1) { Run-Batch $stages[$s] } else { Dispatch-One $stages[$s][0] }
+        Run-Unit $stages[$s]
         if ($script:bad) {
             if ($s -lt $stages.Count - 1) { Note (T 'n_linestop' ($rest[($s + 1)..($stages.Count - 1)] -join ' | ')); Write-Host '' }
             break
@@ -2591,7 +2685,7 @@ function Dispatch([string]$line) {
 # kind, Dispatch-One does it, so the two cannot disagree.
 #   set      writes settings, to the drone, a profile or both: may share a visit (&&)
 #   bind     a bind that reads the drone;   edit  a full-screen editor
-#   other    reads, spins the motors, removes, restores
+#   other    reads, spins the motors, removes, restores, undoes
 #   bad      a known command that is not complete;   unknown
 # -OneDrone marks the commands that know -drone; with any other one it is refused, not ignored.
 function Go([string]$kind, [scriptblock]$do, [switch]$OneDrone) {
@@ -2656,6 +2750,7 @@ function Route([string]$line, [string]$low) {
         elseif ($low -match $script:STR['rx_diff']) { Go 'other' { Do-Diff } } else { Go 'other' { Do-Status } }
     }
     elseif ($low -match $script:STR['rx_restore']) { Go 'other' { Do-Restore } }
+    elseif ($low -match $script:STR['rx_undo']) { Go 'other' { Do-Undo } }
     elseif ($low -match $script:STR['rx_remove']) {
         $rest = $line.Trim().Substring($Matches[0].Length)
         # rm NAME (the older rm -p NAME still works)

@@ -37,6 +37,7 @@ Double-click `FPV.cmd`. Keep Betaflight Configurator closed or disconnected: onl
 | `status -diff` | Every value the tool can change, one row each, compared with how the drone was when first bound. A changed row is marked, shown old -> new, with whole steps said in words (2 x softer). Writes nothing. |
 | `status -p NAME`, `status -p NAME -diff` | What a saved profile holds, read from its file: no drone and no USB needed. With `-diff` it is set against the standard set and what differs is marked. |
 | `rm NAME` | Removes a saved profile, after asking. A copy is kept in `quads\`. The standard set cannot be removed. |
+| `undo` | Takes back the last change made in this window: the drone and the profile get the exact values from before it. One step only. See below. |
 | `restore` | Puts the drone back as it was when first bound: shows what it will change, asks, then writes. The profile is not touched. |
 | `pid -m` | The same editor on the PID values the drone holds now (roll and pitch P, I, D, D min, or D max on Betaflight 2025.12 and newer; yaw P and I), written as typed. Saved to the profile they become what every drone of the type gets, and what `pid stiffer` and `pid softer` scale from. |
 | `clear` (or `cls`) | Clears the screen. The bound drone stays bound. |
@@ -71,9 +72,21 @@ Every visit to a drone ends with its restart, even one that only reads, and one 
 
 Both can stand in one line, and `&&` binds tighter: `bind NAME | set rates && yaw more | status`. The whole line is checked first, and one that cannot run as a whole does not start. Neither sign counts inside quotes, and a single `&` is ordinary text. In a language file the signs are `rx_and` and `rx_then`.
 
+## Undo
+
+`undo` puts back exactly what the last change replaced, without working anything out. That matters for the throttle: `throttle stiffer` looks for a curve of its own and does not always lead back to where `throttle softer` started.
+
+- One step. It names the command it takes back and shows what goes back to what. A second `undo` has nothing left.
+- It takes back only what was changed: the drone and the profile, the drone alone after `-drone`, the profile alone after `-p NAME`, which needs no drone. After `A && B` it is everything that line changed, after `A | B` only the last command that changed something. A profile removed with `rm` comes back too.
+- The last change means the last one that changed anything. Looking (`status`, `info`), a refused value or a question answered No do not take its place.
+- Only on the drone the change was made on. With another drone bound or on the cable it stops and writes nothing.
+- A write that could not be confirmed can be taken back as well. If the `undo` itself is not confirmed, the profile stays and `undo` can be typed again.
+- A profile that something else has changed since is left alone, and then the drone is too.
+- The beeps stay as they are, as with `restore`. A new window starts with nothing to undo.
+
 ## Versions
 
-The banner shows the version. The middle number goes up with new or changed commands, the last with fixes and looks, the first when the way of working changes.
+The banner shows the version. The last number goes up with each step (a fix, a new or changed command), the middle one with a bigger round of work, the first when the way of working changes.
 
 | Version | What came in |
 |---|---|
@@ -110,6 +123,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.16 | set sound and radio removed. A profile that already has the beeps saved as off or on keeps it, and set rates still writes it |
 | 2.17 | -drone: a change for this drone only, the profile stays |
 | 2.17.1 | A drone that answers only in part is read again, up to three times in all; if it never answers whole, the command stops and writes nothing. Before, half an answer was taken as a whole one: set rates could leave out the PID level, sticks and horizon without a word, and restore could find nothing to put back |
+| 2.17.2 | undo: takes back the last change, on the drone and in the profile |
 
 ## What the health check reads
 
