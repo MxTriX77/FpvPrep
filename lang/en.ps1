@@ -10,7 +10,7 @@
     rx_bind   = '^(bind|connect|connected)(\s+|$)'
     rx_fix    = '^(set|fix)(\s+|$)'
     rx_bfset = '^bfset(\s+|$)'
-    rx_fix_short = '^(controls|rates|sound)(\s+|$)'
+    rx_fix_short = '^(controls|rates)(\s+|$)'
     rx_name = '^(name)(\s+|$)'
     rx_sticks = '^(sticks?)(\s+|$)'; rx_on = '\b(on|show)\b'; rx_off = '\b(off|hide)\b'
     rx_horizon = '^(horizon([\s_]*bar)?)(\s+|$)'
@@ -22,16 +22,13 @@
     rx_diff = '(^|\s)-?-?(diff|d)(\s|$)'
     rx_restore = '^(restore)$'
     rx_remove = '^(rm|rem|remove|del|delete)(\s+|$)'
-    rx_radio  = '^(radio|tx12)\b'
     rx_exit   = '^(exit|quit|q)$'
-    rx_radio_name = '^(TX12|radio)$'
     rx_motor  = 'motor'
     rx_full   = 'full|long'
     rx_quiet_flag = '(--)?(quiet|silent)[\s_-]*(motors?|check)'
     rx_full_flag  = '(--)?full[\s_-]*(motors?|check)'
     rx_flag_strip = '(--)?(quiet|silent|full|no)[\s_-]*(motors?|check)|--bf'
     rx_ctl = 'control|rates?|sticks?'
-    rx_snd = 'sound|beep|buzzer'
     rx_setthr = '\b(throttle|thr)\b'
     rx_yaw = '\b(yaw)\b'; rx_pitch = '\b(pitch)\b'; rx_roll = '\b(roll)\b'
     rx_more = '\b(more|faster|sharper|higher|up)\b'
@@ -166,9 +163,9 @@
     chip_motors = 'motors'; chip_even = 'even'; chip_after = 'after run'; chip_stopped = 'stopped'
 
     # ---- fix
-    n_fixwhat = 'set what?   set rates   /   set throttle   /   set sound   /   set name NAME   /   set sticks on'
+    n_fixwhat = 'set what?   set rates   /   set throttle   /   set name NAME   /   set sticks on'
     f_bindfirst = 'bind to a drone first:  bind "NAME"'
-    r_fix = 'SET  //  {0}'; w_ctl = 'RATES'; w_thr = 'THROTTLE'; w_snd = 'SOUND'
+    r_fix = 'SET  //  {0}'; w_ctl = 'RATES'; w_thr = 'THROTTLE'
     s_readdrone = 'reading the drone'
     f_nopreset = 'no saved settings for {0}'
     r_sticks = 'SET  //  STICKS {0}'; w_on = 'ON'; w_off = 'OFF'
@@ -292,7 +289,7 @@
     v_none = 'none'; v_uncal = 'not calibrated'; v_load = 'load {0}%'; v_percell = '{0} V per cell'; v_nobatt = 'not connected'; v_conn = 'connected'
     v_motors = '{0} motors'; v_propsin = 'props in'; v_propsout = 'props out'; v_bidir = 'two-way'; v_of = '{0} of {1} KB'
 
-    # ---- status, radio
+    # ---- status
     r_status = 'STATUS'
     r_diff = 'STATUS  //  DIFF'
     r_profile = 'STATUS  //  PROFILE {0}'
@@ -319,12 +316,6 @@
     b_restored = '{0}  //  RESTORED  //  {1}'
     s_readonly = 'reading config (nothing is changed)'
     kv_rates = '{0}, centre / full stick'; kv_ratefmt = 'rates format'
-    r_radio = 'RADIO'
-    s_calib = 'reading stick calibration (read only)'
-    f_noradio = 'radio not found. On the radio choose "USB Storage (SD)".'
-    kv_axis = 'stick axis {0}'
-    f_calib = 'a stick axis is badly calibrated. On the radio: SYS, HARDWARE, Calibration.'
-    ok_calib = 'all four stick axes healthy'
 
     # ---- help: two items = command and what it does, one item = a note, none = blank line
     r_help = 'COMMANDS'
@@ -336,7 +327,6 @@
         @(),
         @('set rates [ -m ]', 'write the profile''s rates, PID level and OSD choices; -m: type the rates by hand'),
         @('set throttle [ -m ]', 'write the profile''s throttle curve, or the standard one; -m: type it by hand'),
-        @('set sound [ on / off ]', 'the beeper'),
         @('set sticks [ on / off ]', 'stick pictures on the OSD'),
         @('set horizon [ on / off ]', 'horizon line on the OSD'),
         @('set name NAME', 'change the name shown on the OSD'),
@@ -352,14 +342,13 @@
         @(),
         @('rm NAME', 'remove a saved profile'),
         @('restore', 'put the drone back as it arrived'),
-        @('radio', 'radio stick calibration'),
         @('clear', 'clear the screen'),
         @('help / exit', '')
     )
     # ---- the lines tests\sim.ps1 types, so the same test runs in every language
     test_words = @{
         bind = 'bind'; bind_none = 'bind'; unknown = 'make it pretty'; status = 'status'
-        fix_ctl = 'set rates'; fix_all = 'set rates throttle'; set_thr = 'set throttle'; set_thr_edit = 'set throttle -m'; old_ctl = 'set controls'; fix_snd = 'set sound off'; snd_on = 'set sound on'; old_fix = 'fix controls'; set_name = 'set name'; sticks_on = 'set sticks on'; sticks_off = 'set sticks off'; sticks = 'set sticks'
+        fix_ctl = 'set rates'; fix_all = 'set rates throttle'; set_thr = 'set throttle'; set_thr_edit = 'set throttle -m'; old_ctl = 'set controls'; old_snd = 'set sound off'; old_snd_short = 'sound off'; old_radio = 'radio'; old_fix = 'fix controls'; set_name = 'set name'; sticks_on = 'set sticks on'; sticks_off = 'set sticks off'; sticks = 'set sticks'
         yaw_more = 'yaw more'; roll_more = 'roll more'; roll_less = 'roll less'; pr_less = 'pitch roll less'
         motors = 'motors'; motors_full = 'motors -3'; motors_quiet = 'motors -q'
         fix_short = 'controls'; pid = 'pid'; pid_stiffer = 'pid stiffer'; pid_softer = 'pid softer'; bare_stiffer = 'stiffer'; thr_more = 'throttle more'; thr_softer = 'throttle softer'; thr_sharper = 'throttle stiffer'; edit = 'set rates -m'; pid_edit = 'pid -m'; thr_edit = 'throttle -m'; yaw_edit = 'yaw -m'; pr_edit = 'pitch roll -m'; diff = 'status -diff'; prof = 'status -p'; bind_ls = 'bind -ls'; bind_new = 'bind -n'; clear = 'clear'; info = 'info'; opt_info = '-info'; ptune = 'set -p'; rem = 'rm'; restore = 'restore'; hor_on = 'set horizon on'; hor_off = 'set horizon off'; liftoff = 'set liftoff'; bfset = 'bfset'; set_raw = 'set'; odd_name = 'heavy'; help = 'help'; exit = 'exit'

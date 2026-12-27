@@ -101,13 +101,16 @@ $o = Line "$($C.bind) SIM"
 Check 'a second bind does not overwrite the first copy of the drone' (@(Get-ChildItem (Join-Path $data 'quads') -Filter '*_5150aaaa_before.txt').Count -eq 1 -and (Get-Content $copy.FullName -Raw) -match 'set roll_srate = 15')
 $o = Line $C.fix_short
 Check 'the bare word works as set rates' ($o.Contains((T 'r_fix' (T 'w_ctl'))) -and $o.Contains((T 'ok_confirmed' 14)))
-$o = Line $C.fix_snd
-Check 'fix sound switches the beeps off and confirms' (-not $script:fc.beeps -and (Has $o 'ok_snd'))
-Check 'the sound choice is kept with the type' ((Preset 'SIM') -match '# sound: off')
-$o = Line $C.snd_on
-Check 'set sound on brings the buzzer back and confirms' ($script:fc.beeps -and (Has $o 'ok_snd_on') -and (Preset 'SIM') -match '# sound: on' -and $script:sent -contains 'beeper ALL')
-$o = Line $C.fix_snd; $script:fc.beeps = $true; $o = Line $C.fix_all
-Check 'set controls applies the saved sound choice' (-not $script:fc.beeps -and (Has $o 'ok_snd'))
+$was = Preset 'SIM'; $before = $script:sent.Count
+$o = Line $C.old_snd; $o2 = Line $C.old_snd_short
+Check 'set sound is gone: it says what set can do, and nothing is sent or saved' ((Has $o 'n_fixwhat') -and (Has $o2 'f_unknowncmd') -and $script:sent.Count -eq $before -and (Preset 'SIM') -eq $was -and $script:fc.beeps)
+$o = Line $C.old_radio; Check 'radio is gone too' (Has $o 'f_unknowncmd')
+$o = Line $C.fix_ctl
+Check 'a type with no saved sound choice: set rates leaves the beeps alone' ($script:fc.beeps -and -not (Has $o 'ok_snd') -and -not (Has $o 'ok_snd_on'))
+Set-Mark-Saved 'SIM' 'sound' 'on'; $o = Line $C.fix_ctl
+Check 'a sound choice saved by an older version is still written: on' ($script:fc.beeps -and (Has $o 'ok_snd_on') -and $script:sent -contains 'beeper ALL')
+Set-Mark-Saved 'SIM' 'sound' 'off'; $o = Line $C.fix_all
+Check 'and off' (-not $script:fc.beeps -and (Has $o 'ok_snd'))
 # a file of one drone's own values (made by hand, by its id) is written on top of the type's
 New-Item -ItemType Directory -Force (Join-Path $data 'presets\drones') | Out-Null
 Set-Content (Join-Path $data 'presets\drones\5150aaaa.txt') -Encoding utf8 -Value @('# this drone only', 'set thr_mid = 100', 'set thr_expo = 100')

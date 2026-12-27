@@ -5,7 +5,6 @@
 #   status                      full check: health and rates. Writes nothing.
 #   motors [-N]                 motor check, N seconds
 #   set rates / set throttle    write the type's saved stick settings / its throttle curve (else the standard one)
-#   set sound on|off            the beeper
 #   set name X                  change the name the drone shows on its OSD
 #   set liftoff N [-p NAME]     the OSD throttle at lift-off; refits the type's curve outside 30-50
 #   set sticks on|off           show or hide the stick pictures on the OSD
@@ -49,7 +48,7 @@ $script:pending = $false; $script:col = 62; $script:frame = 0
 # The version, raised with every published change: the middle number for new or changed
 # commands, the last for fixes and looks, the first when the way of working changes (2.0: bind
 # became a session). History in the README.
-$VERSION = '2.15.1'
+$VERSION = '2.16'
 $script:cur = $null       # the drone bound in this window: id, name, craft
 $script:boundId = ''      # its whole chip id
 # several commands on one line: $batch while a && group runs; $bad: the command just run failed or was
@@ -845,7 +844,6 @@ function Acquire {
 function Do-Bind([string]$rest, [switch]$New, [switch]$Info) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $r = Parse-Target $rest
-    if ($r.name -match $script:STR['rx_radio_name']) { Do-Radio; return }
     $name = $r.name; if (-not $name -and -not $New) { $name = Last-Name }
     if (-not $name -or ($New -and $name -match '^-')) { Fail (T 'f_which'); return }
     $NAME = $name.ToUpper()
@@ -886,16 +884,15 @@ function Do-Bind([string]$rest, [switch]$New, [switch]$Info) {
 
 # ---------------------------------------------------------------- set
 # set controls: write the type's saved stick settings (plus this drone's own tweaks).
-# set sound: switch the buzzer and the motor beacon off. Both can be asked at once.
 # set name X: see Do-Name. ("fix" is still accepted as the old word for "set".)
 function Do-Fix([string]$rest) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $low = $rest.ToLower()
     # set rates (also the older set controls) and set throttle are separate (user, 2026-12-09:
     # "sometimes im not sure about the throttle curve, but i always want to have the rates fixed")
-    $ctl = $low -match $script:STR['rx_ctl']; $thr = $low -match $script:STR['rx_setthr']; $snd = $low -match $script:STR['rx_snd']
-    if (-not ($ctl -or $thr -or $snd)) { Usage (T 'n_fixwhat'); return }
-    $what = @(); if ($ctl) { $what += (T 'w_ctl') }; if ($thr) { $what += (T 'w_thr') }; if ($snd) { $what += (T 'w_snd') }
+    $ctl = $low -match $script:STR['rx_ctl']; $thr = $low -match $script:STR['rx_setthr']
+    if (-not ($ctl -or $thr)) { Usage (T 'n_fixwhat'); return }
+    $what = @(); if ($ctl) { $what += (T 'w_ctl') }; if ($thr) { $what += (T 'w_thr') }
 
     Rule (T 'r_fix' ($what -join ' + '))
     if (-not (Need-Bind)) { return }
@@ -913,7 +910,7 @@ function Do-Fix([string]$rest) {
     $todo = [ordered]@{}
     $w = Wanted $name $id
     if (($ctl -or $thr) -and -not $w.hasPreset) { Fail (T 'f_nopreset' $NAME); return }
-    if ($thr -and (Thr-Refused $id)) { if (-not ($ctl -or $snd)) { return }; $thr = $false }
+    if ($thr -and (Thr-Refused $id)) { if (-not $ctl) { return }; $thr = $false }
     if ($thr) {
         # the throttle curve only: the profile's (or a per-drone file's), else the standard start
         # curve, the same for every type until its lift-off is known (user, 2026-12-17: "i use this
@@ -932,7 +929,7 @@ function Do-Fix([string]$rest) {
         }
         else {
             Note (T 'n_nothrsaved' $NAME)
-            if (-not ($ctl -or $snd)) { return }
+            if (-not $ctl) { return }
             $thr = $false
         }
     }
@@ -954,18 +951,17 @@ function Do-Fix([string]$rest) {
         if ($hor) { $hp = Horizon-Plan $d ($hor -eq 'on'); if ($hp) { foreach ($k in $hp.Keys) { $todo[$k] = $hp[$k] } } }
         Step (T 's_ctl' $todo.Count) -Plain; foreach ($k in $todo.Keys) { Item "$k = $($todo[$k])" }
     }
-    # sound: asked for now, or the choice kept with the type ("# sound: on|off") when writing controls.
-    # On is the buzzer as a whole; the motor beacon is only ever switched off (bf.ps1 refuses it on).
+    # sound: the choice kept with the type ("# sound: on|off", from the set sound of versions up to 2.15)
+    # goes with the rates. On is the buzzer as a whole; the motor beacon is only ever switched off (bf.ps1 refuses it on).
     $sndWant = ''
-    if ($snd) { $sndWant = 'off'; if ($low -match $script:STR['rx_on']) { $sndWant = 'on' } } elseif ($ctl) { $sndWant = Mark-Saved $name 'sound' }
+    if ($ctl) { $sndWant = Mark-Saved $name 'sound' }
     $sound = @()
     if ($sndWant -eq 'off') { $sound = @('beeper -ALL', 'beacon -RX_LOST', 'beacon -RX_SET'); Step (T 's_snd' (T 'w_off').ToLower()) -Plain }
     if ($sndWant -eq 'on') { $sound = @('beeper ALL'); Step (T 's_snd' (T 'w_on').ToLower()) -Plain }
 
-    $done = @(); if ($ctl) { $done += (T 'done_ctl') }; if ($thr) { $done += (T 'done_thr') }; if ($snd) { $done += (T 'done_snd') }
+    $done = @(); if ($ctl) { $done += (T 'done_ctl') }; if ($thr) { $done += (T 'done_thr') }
     Orig-Add $d $todo.Keys
     $ok = Write-And-Verify $name $id $todo $sound
-    if ($ok -and $snd) { Set-Mark-Saved $name 'sound' $sndWant }
     Log "$name $id fix $($done -join '+') ok=$ok"
     Write-Host ''
     if ($ok) { Bar (T 'b_fixed' "$NAME $id" ($done -join ', ') (Took $clock)) 'Green' }
@@ -2122,7 +2118,7 @@ function Do-Bfset([string]$rest) {
     Bar (T 'b_done' "$NAME $id" (Took $clock)) 'Green'
 }
 
-# ---------------------------------------------------------------- motors, status, radio, help
+# ---------------------------------------------------------------- motors, status, help
 function Do-Motors([int]$secs = 1, [switch]$Quiet) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Rule (T 'r_motors')
@@ -2410,25 +2406,6 @@ function Do-Restore {
     Write-Host ''
     Bar (T 'b_restored' $who (Took $clock)) 'Green'
 }
-# The radio in USB storage mode: ONLY the stick calibration is read, nothing is changed
-function Do-Radio {
-    Rule (T 'r_radio')
-    Step (T 's_calib')
-    $f = Get-CimInstance Win32_LogicalDisk | Where-Object { $_.DriveType -eq 2 } | ForEach-Object { "$($_.DeviceID)\RADIO\radio.yml" } | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if (-not $f) { Fail (T 'f_noradio'); return }
-    $l = Get-Content $f
-    $i = ($l | Select-String -Pattern '^calib:' | Select-Object -First 1).LineNumber
-    $bad = $false
-    for ($k = $i; $k -lt $i + 16 -and $k -lt $l.Count - 3; $k += 4) {
-        if ($l[$k] -notmatch '^\s+(Rud|Ele|Thr|Ail):') { continue }
-        $axis = $Matches[1]
-        $neg = [int]($l[$k + 2] -replace '\D'); $pos = [int]($l[$k + 3] -replace '\D')
-        if ($neg -lt 300 -or $pos -lt 300) { $bad = $true; Kv (T 'kv_axis' $axis) "$neg / $pos" 'Red' } else { Kv (T 'kv_axis' $axis) "$neg / $pos" }
-    }
-    if ($bad) { Fail (T 'f_calib') } else { Ok (T 'ok_calib') }
-    Log "radio check bad=$bad"
-}
-
 # Splits a text into lines of at most $max characters, at spaces.
 function Wrap-Text([string]$s, [int]$max) {
     $out = @(); $cur = ''
@@ -2589,7 +2566,6 @@ function Route([string]$line, [string]$low) {
         if ($inf) { $rest = $rest.Remove($im.Index, $im.Length) }
         if ($rest -match ('(?i)^\s*-' + (Opt 'ls') + '\s*$')) { Go 'other' { Do-BindList -Info:$inf } }
         elseif (($nm = [regex]::Match($rest, '(?i)(^|\s)-' + (Opt 'n') + '(?=\s|$)')).Success) { Go 'bind' { Do-Bind $rest.Remove($nm.Index, $nm.Length) -New -Info:$inf } }
-        elseif ((Parse-Target $rest).name -match $script:STR['rx_radio_name']) { Go 'other' { Do-Radio } }
         else { Go 'bind' { Do-Bind $rest -Info:$inf } }
     }
     elseif ($low -match $script:STR['rx_bfset']) {
@@ -2607,7 +2583,7 @@ function Route([string]$line, [string]$low) {
         elseif ($rest.ToLower() -match $script:STR['rx_ctl'] -and (Opt-M $rest)) { Go 'edit' { Do-Edit } }
         elseif ($rest.ToLower() -match $script:STR['rx_setthr'] -and (Opt-M $rest)) { Go 'edit' { Do-ThrEdit } }
         elseif ($rest.ToLower() -match $script:STR['rx_horizon']) { Go 'set' { Do-Horizon $rest.ToLower().Substring($Matches[0].Length) } }
-        elseif ($rest.ToLower() -match "$($script:STR['rx_ctl'])|$($script:STR['rx_setthr'])|$($script:STR['rx_snd'])") { Go 'set' { Do-Fix $rest } }
+        elseif ($rest.ToLower() -match "$($script:STR['rx_ctl'])|$($script:STR['rx_setthr'])") { Go 'set' { Do-Fix $rest } }
         else { Go 'bad' { Do-Fix $rest } }
     }
     elseif ($low -notmatch $script:STR['rx_status'] -and $low -notmatch $script:STR['rx_remove'] -and ($pm = [regex]::Match($line, '(?i)(^|\s)-' + (Opt 'p') + '\s+("([^"]+)"|([^-\s]\S*))')).Success) {
@@ -2644,7 +2620,6 @@ function Route([string]$line, [string]$low) {
         # rm NAME (the older rm -p NAME still works)
         if ($rest -match ('(?i)^\s*(-' + (Opt 'p') + '\s+)?("([^"]+)"|([^-\s]\S*))\s*$')) { Go 'other' { Do-RemoveProfile "$($Matches[3])$($Matches[4])" } } else { Go 'bad' { Usage (T 'n_removewhat') } }
     }
-    elseif ($low -match $script:STR['rx_radio']) { Go 'other' { Do-Radio } }
     else {
         $axes = @()
         foreach ($a in 'yaw', 'pitch', 'roll') { if ($low -match $script:STR["rx_$a"]) { $axes += $a } }

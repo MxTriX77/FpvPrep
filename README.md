@@ -17,10 +17,9 @@ Double-click `FPV.cmd`. Keep Betaflight Configurator closed or disconnected: onl
 | `status` | The drone's current rates, a health check, and a green / yellow / red verdict. Writes nothing. |
 | `motors`, `motors -N` | All motors together at idle speed (4 on a quad, 8 on an over/under octo, whose two layers are compared each on its own), for about 1 second or N seconds (up to 10). It runs the same with props on or off. With props on, keep hands and the USB cable clear: if the cable comes out mid-run the stop command cannot reach the drone, and only the battery plug stops the motors. |
 | `motors -q`, `motors N -q` | One motor at a time, slower than the normal run (CLI motor value 1025 against 1050), 2 seconds each or N seconds, to see which way each turns. On a quad X each motor is shown with its place and the way it should turn seen from above, read from the drone itself (props in or props out). Other frames, such as an over/under octo, get motor numbers only. A motor that does not start this slow is a remark, not a fault: big motors may need more. |
-| `set rates` (or `rates`; the older `set controls` means the same) | Writes the type's saved stick settings (`presets\NAME.txt`), its stiffness level and its OSD and sound choices into the drone, always in full, then reads back to confirm. The throttle curve is not touched: that is `set throttle`. A type with no file of its own gets the standard set for heavy quads (`presets\_default.txt`). |
+| `set rates` (or `rates`; the older `set controls` means the same) | Writes the type's saved stick settings (`presets\NAME.txt`), its stiffness level and its OSD choices into the drone, always in full, then reads back to confirm. The throttle curve is not touched: that is `set throttle`. A type with no file of its own gets the standard set for heavy quads (`presets\_default.txt`). |
 | `set throttle` | Writes only the type's throttle curve (`thr_mid`, `thr_expo`) and reads back. A type with no curve of its own gets the standard start curve (see Throttle). `set throttle -m` opens the throttle editor, like `throttle -m`. |
 | `set rates -m` | Opens a full-screen editor on the rates the drone holds now (roll, pitch, yaw: near centre, full stick, expo). Up/down move, digits type, left/right step a value or choose where to write: this drone only, or this drone and the type's profile. Enter writes and closes, Esc cancels. |
-| `set sound off`, `set sound on` | Off switches the buzzer and the motor beacon off; on brings the buzzer back (the beacon stays off). Remembered for the quad type, so `set rates` applies it to every drone of that type. |
 | `set horizon on`, `set horizon off` | Shows or hides the horizon line on the OSD, where the drone already has it. Remembered for the quad type. |
 | `yaw more -p NAME`, `throttle softer -p NAME`, `pid stiffer -p NAME` (or `set -p NAME yaw more`) | The tuning words applied to a saved profile, with no drone connected. Every drone of that name gets the result on its next `set rates` (or `set throttle`, for the curve). A profile with no throttle curve steps from the standard start curve. |
 | `set name NAME` | Changes the name the drone shows on its OSD. Latin letters, digits, space and `_ . -`, up to 16 characters. |
@@ -39,7 +38,6 @@ Double-click `FPV.cmd`. Keep Betaflight Configurator closed or disconnected: onl
 | `rm NAME` | Removes a saved profile, after asking. A copy is kept in `quads\`. The standard set cannot be removed. |
 | `restore` | Puts the drone back as it was when first bound: shows what it will change, asks, then writes. The profile is not touched. |
 | `pid -m` | The same editor on the PID values the drone holds now (roll and pitch P, I, D, D min, or D max on Betaflight 2025.12 and newer; yaw P and I), written as typed. Saved to the profile they become what every drone of the type gets, and what `pid stiffer` and `pid softer` scale from. |
-| `radio` | Reads an EdgeTX radio's stick calibration in USB storage mode. Read only. |
 | `clear` (or `cls`) | Clears the screen. The bound drone stays bound. |
 | `A && B`, `A \| B` | Several commands on one line, see below. |
 | `help`, `exit` | |
@@ -108,6 +106,7 @@ The banner shows the version. The middle number goes up with new or changed comm
 | 2.14.2 | Drones told apart by the whole chip id. The first 8 characters can be shared by two drones; the second one then had no first copy of its own, and restore, status -diff and pid stiffer / softer used the first one's values. Every write now checks the id just before writing and again when reading back, so a cable moved to another drone in the middle changes nothing on it |
 | 2.15 | Several commands on one line. `&&` joins settings into one visit to the drone: read once, saved once, all or nothing. `\|` runs commands one after the other and stops at the first that fails |
 | 2.15.1 | set liftoff reads the number on the curve of the drone that was flown, not of the one on the cable, and the same number typed again changes nothing. A fitted curve may lift off up to 50 on the stick, which heavy types need to be smooth |
+| 2.16 | set sound and radio removed. A profile that already has the beeps saved as off or on keeps it, and set rates still writes it |
 
 ## What the health check reads
 
